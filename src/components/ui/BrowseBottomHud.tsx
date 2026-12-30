@@ -64,12 +64,14 @@ export const BrowseBottomHud: React.FC<BrowseBottomHudProps> = ({
                   className="group flex flex-col items-center gap-1 transition-all duration-200 hover:opacity-100"
                 >
                   {isActive && (
-                    <span className="h-1 w-1 rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.9)]" />
+                    <span className="h-1 w-1 rounded-full bg-[#ffe8be] shadow-[0_0_10px_rgba(255,196,108,0.95)]" />
                   )}
                   <span
                     className={[
                       'font-mono text-[10px] tracking-[0.12em]',
-                      isActive ? 'font-semibold text-white' : 'text-white/65',
+                      isActive
+                        ? 'font-semibold text-[#fff1d6] drop-shadow-[0_0_8px_rgba(255,190,96,0.5)]'
+                        : 'text-white/65',
                     ].join(' ')}
                   >
                     {entry.year}
@@ -77,7 +79,9 @@ export const BrowseBottomHud: React.FC<BrowseBottomHudProps> = ({
                   <span
                     className={[
                       'w-px transition-all',
-                      isActive ? 'h-3 bg-white' : 'h-1.5 bg-white/40 group-hover:bg-white',
+                      isActive
+                        ? 'h-3 bg-[#ffe2a8] shadow-[0_0_8px_rgba(255,192,102,0.85)]'
+                        : 'h-1.5 bg-white/40 group-hover:bg-white',
                     ].join(' ')}
                   />
                 </button>

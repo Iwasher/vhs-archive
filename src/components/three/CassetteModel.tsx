@@ -2,7 +2,8 @@ import React, { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { TextZoomZone, VhsEntry } from '../../types/vhs';
-import { getBumpMap, getRoughnessMap, getVhsSlotTexture } from '../../utils/textureCache';
+import { getVhsSlotTexture } from '../../utils/textureCache';
+import { getMoldedPlasticPbr } from '../../utils/proceduralPbr';
 
 interface CassetteModelProps {
   entry: VhsEntry;
@@ -37,24 +38,24 @@ const SpoolAssembly: React.FC<{
       <group ref={spinRef}>
         <mesh>
           <cylinderGeometry args={[tapeRadius, tapeRadius, 0.01, 40]} />
-          <meshStandardMaterial color="#251d18" roughness={0.32} metalness={0.36} />
+          <meshStandardMaterial color="#251d18" roughness={0.3} metalness={0.38} />
         </mesh>
         <mesh position={[0, 0.0056, 0]} rotation={[-Math.PI / 2, 0, 0]}>
           <ringGeometry args={[0.148, tapeRadius - 0.006, 40]} />
           <meshStandardMaterial
-            color="#3d3028"
-            roughness={0.22}
-            metalness={0.48}
+            color="#403126"
+            roughness={0.18}
+            metalness={0.54}
             side={THREE.DoubleSide}
           />
         </mesh>
         <mesh position={[0, 0.006, 0]}>
           <cylinderGeometry args={[0.146, 0.146, 0.006, 32]} />
-          <meshStandardMaterial color="#ebe7de" roughness={0.36} metalness={0.04} />
+          <meshStandardMaterial color="#ede9e0" roughness={0.34} metalness={0.05} />
         </mesh>
         <mesh position={[0, 0.0085, 0]}>
           <cylinderGeometry args={[0.072, 0.072, 0.005, 24]} />
-          <meshStandardMaterial color="#1f1f22" roughness={0.58} />
+          <meshStandardMaterial color="#1f1f22" roughness={0.56} />
         </mesh>
         {teeth.map((angle, idx) => (
           <mesh
@@ -63,7 +64,7 @@ const SpoolAssembly: React.FC<{
             rotation={[0, -angle, 0]}
           >
             <boxGeometry args={[0.017, 0.005, 0.013]} />
-            <meshStandardMaterial color="#f2eee6" roughness={0.4} />
+            <meshStandardMaterial color="#f5f1e8" roughness={0.36} />
           </mesh>
         ))}
         {[0, (Math.PI * 2) / 3, (Math.PI * 4) / 3].map((angle, idx) => (
@@ -73,7 +74,7 @@ const SpoolAssembly: React.FC<{
             rotation={[0, -angle, 0]}
           >
             <boxGeometry args={[0.042, 0.004, 0.012]} />
-            <meshStandardMaterial color="#c4bdb0" roughness={0.48} />
+            <meshStandardMaterial color="#c9c1b4" roughness={0.44} />
           </mesh>
         ))}
       </group>
@@ -98,39 +99,44 @@ export const CassetteModel: React.FC<CassetteModelProps> = ({
     [entry.id, entry.textures.cassetteSpine, entry.updatedAt, entry.title, entry.year, entry.palette.primary, entry.palette.accent]
   );
 
-  const plasticRoughness = useMemo(() => getRoughnessMap('plastic'), []);
-  const plasticBump = useMemo(() => getBumpMap('plastic'), []);
+  const plasticPbr = useMemo(() => getMoldedPlasticPbr(2, 3, 8), []);
 
   const shellMat = useMemo(
     () =>
-      new THREE.MeshStandardMaterial({
-        color: '#28282d',
-        roughness: 0.48,
-        roughnessMap: plasticRoughness,
-        bumpMap: plasticBump,
-        bumpScale: 0.004,
-        metalness: 0.14,
+      new THREE.MeshPhysicalMaterial({
+        color: '#252423',
+        roughness: 0.56,
+        roughnessMap: plasticPbr.roughnessMap,
+        normalMap: plasticPbr.normalMap,
+        normalScale: new THREE.Vector2(0.22, 0.22),
+        metalness: 0.12,
+        clearcoat: 0.18,
+        clearcoatRoughness: 0.42,
       }),
-    [plasticRoughness, plasticBump]
+    [plasticPbr]
   );
 
   const flapMat = useMemo(
     () =>
-      new THREE.MeshStandardMaterial({
-        color: '#34343a',
-        roughness: 0.36,
-        roughnessMap: plasticRoughness,
-        metalness: 0.16,
+      new THREE.MeshPhysicalMaterial({
+        color: '#302f2e',
+        roughness: 0.46,
+        roughnessMap: plasticPbr.roughnessMap,
+        normalMap: plasticPbr.normalMap,
+        normalScale: new THREE.Vector2(0.18, 0.18),
+        metalness: 0.15,
+        clearcoat: 0.24,
+        clearcoatRoughness: 0.36,
       }),
-    [plasticRoughness]
+    [plasticPbr]
   );
 
   const screwMat = useMemo(
     () =>
       new THREE.MeshStandardMaterial({
-        color: '#73737a',
-        roughness: 0.3,
-        metalness: 0.85,
+        color: '#7a797d',
+        roughness: 0.28,
+        metalness: 0.88,
       }),
     []
   );
@@ -161,9 +167,17 @@ export const CassetteModel: React.FC<CassetteModelProps> = ({
       }}
     >
       {/* Main aged matte ABS housing shell */}
-      <mesh material={shellMat}>
+      <mesh material={shellMat} castShadow receiveShadow>
         <boxGeometry args={[CASSETTE_W - 0.06, CASSETTE_H, CASSETTE_D]} />
       </mesh>
+
+      {/* Textured outer shoulder grip ribbing matching molded ABS VHS reference */}
+      {[-0.84, -0.80, -0.76, -0.72, 0.72, 0.76, 0.80, 0.84].map((ry, i) => (
+        <mesh key={`front-rib-${i}`} position={[0.04, ry, CASSETTE_D / 2 + 0.002]}>
+          <boxGeometry args={[CASSETTE_W - 0.22, 0.012, 0.006]} />
+          <meshStandardMaterial color="#181716" roughness={0.68} metalness={0.08} />
+        </mesh>
+      ))}
 
       {/* Short end edge grips */}
       {[-0.86, 0.86].map((yPos, i) => (
@@ -247,12 +261,14 @@ export const CassetteModel: React.FC<CassetteModelProps> = ({
           <mesh position={[0, 0, CASSETTE_D / 2 + 0.021]}>
             <planeGeometry args={[0.56, 0.56]} />
             <meshPhysicalMaterial
-              color="#dce6f2"
+              color="#e6eef7"
               transparent
-              opacity={0.14}
-              roughness={0.07}
-              metalness={0.0}
-              reflectivity={0.92}
+              opacity={0.16}
+              roughness={0.04}
+              metalness={0.02}
+              clearcoat={1.0}
+              clearcoatRoughness={0.05}
+              reflectivity={0.96}
               depthWrite={false}
             />
           </mesh>

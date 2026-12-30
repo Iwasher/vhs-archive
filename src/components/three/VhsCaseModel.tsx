@@ -4,11 +4,14 @@ import gsap from 'gsap';
 import * as THREE from 'three';
 import type { TextZoomZone, VhsEntry } from '../../types/vhs';
 import {
-  getBumpMap,
-  getRoughnessMap,
   getVhsSlotTexture,
   getVhsTopFlapTexture,
 } from '../../utils/textureCache';
+import {
+  getAoGradientTexture,
+  getCardboardPbr,
+  getMoldedPlasticPbr,
+} from '../../utils/proceduralPbr';
 import { CassetteModel } from './CassetteModel';
 
 export const CASE_W = 1.04;
@@ -88,17 +91,12 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
   const isClamshell = entry.caseStyle === 'clamshell';
   const isRigid = entry.caseStyle === 'rigid_box';
 
-  const roughnessMap = useMemo(
-    () => getRoughnessMap(isClamshell ? 'plastic' : 'cardboard'),
-    [isClamshell]
-  );
-  const bumpMap = useMemo(
-    () => getBumpMap(isClamshell ? 'plastic' : 'cardboard'),
-    [isClamshell]
-  );
+  const cardboardPbr = useMemo(() => getCardboardPbr(8), []);
+  const plasticPbr = useMemo(() => getMoldedPlasticPbr(2, 2, 8), []);
+  const aoTex = useMemo(() => getAoGradientTexture(), []);
 
-  const shellColor = isClamshell ? '#1c1c20' : isRigid ? '#1d1b19' : '#2e2924';
-  const innerKraftColor = isClamshell ? '#141416' : isRigid ? '#201c1a' : '#8f7d64';
+  const shellColor = isClamshell ? '#1e1d1c' : isRigid ? '#201c19' : '#302923';
+  const innerKraftColor = isClamshell ? '#171615' : isRigid ? '#211c19' : '#8f7d64';
   const edgeTrimColor = entry.palette.primary;
 
   // Glossy crisp clearcoat reflections on EVERY VHS case style!
@@ -113,7 +111,7 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
 
   useFrame((_, rawDelta) => {
     const delta = Math.min(rawDelta, 0.05);
-    targetTintColor.set(dimmed ? '#2b2b2e' : '#ffffff');
+    targetTintColor.set(dimmed ? '#5a5047' : '#ffffff');
     const alpha = 1 - Math.exp(-8 * delta);
     currentTint.current.lerp(targetTintColor, alpha);
     for (const mat of artMatsRef.current) {
@@ -123,52 +121,54 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
 
   const outerArtMatProps = isClamshell
     ? {
-        roughness: 0.22,
-        roughnessMap,
-        bumpMap,
-        bumpScale: 0.004,
-        metalness: 0.08,
-        clearcoat: 0.96,
-        clearcoatRoughness: 0.1,
-        reflectivity: 0.95,
-        envMapIntensity: 1.35,
+        roughness: 0.34,
+        roughnessMap: plasticPbr.roughnessMap,
+        normalMap: plasticPbr.normalMap,
+        normalScale: new THREE.Vector2(0.18, 0.18),
+        metalness: 0.06,
+        clearcoat: 0.72,
+        clearcoatRoughness: 0.2,
+        reflectivity: 0.88,
+        envMapIntensity: 1.05,
       }
     : isRigid
       ? {
-          roughness: 0.68,
-          roughnessMap,
-          bumpMap,
-          bumpScale: 0.007,
-          metalness: 0.05,
-          clearcoat: 0.42,
-          clearcoatRoughness: 0.28,
-          reflectivity: 0.68,
-          envMapIntensity: 1.15,
+          roughness: 0.76,
+          roughnessMap: cardboardPbr.roughnessMap,
+          normalMap: cardboardPbr.normalMap,
+          normalScale: new THREE.Vector2(0.24, 0.24),
+          metalness: 0.03,
+          clearcoat: 0.22,
+          clearcoatRoughness: 0.42,
+          reflectivity: 0.55,
+          envMapIntensity: 0.9,
         }
       : {
-          // Laminated vintage cardboard slipcase catches subtle moving reflections on worn stock!
-          roughness: 0.72,
-          roughnessMap,
-          bumpMap,
-          bumpScale: 0.008,
-          metalness: 0.04,
-          clearcoat: 0.46,
-          clearcoatRoughness: 0.3,
-          reflectivity: 0.65,
-          envMapIntensity: 1.15,
+          // Matte worn cardboard fibers with subtle satin ink sheen catching warm tungsten highlights
+          roughness: 0.8,
+          roughnessMap: cardboardPbr.roughnessMap,
+          normalMap: cardboardPbr.normalMap,
+          normalScale: new THREE.Vector2(0.26, 0.26),
+          metalness: 0.03,
+          clearcoat: 0.24,
+          clearcoatRoughness: 0.44,
+          reflectivity: 0.52,
+          envMapIntensity: 0.88,
         };
 
   const plasticBodyMatProps = isClamshell
     ? {
-        color: dimmed ? '#0a0a0c' : shellColor,
-        roughness: 0.2,
-        roughnessMap,
-        metalness: 0.12,
-        clearcoat: 0.9,
-        clearcoatRoughness: 0.12,
+        color: dimmed ? '#121110' : shellColor,
+        roughness: 0.5,
+        roughnessMap: plasticPbr.roughnessMap,
+        normalMap: plasticPbr.normalMap,
+        normalScale: new THREE.Vector2(0.22, 0.22),
+        metalness: 0.08,
+        clearcoat: 0.34,
+        clearcoatRoughness: 0.38,
       }
     : {
-        color: dimmed ? '#0e0c0b' : innerKraftColor,
+        color: dimmed ? '#14110e' : innerKraftColor,
         roughness: 0.92,
         metalness: 0.0,
       };
@@ -273,6 +273,9 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
 
     // 5. Cassette: slides straight UP out the TOP of the box, centers bare at [0,0,0], or loads into Sharp VC-779E!
     if (cassetteRef.current) {
+      if (vcrPhase !== 'playing') {
+        cassetteRef.current.visible = true;
+      }
       if (vcrPhase === 'eject') {
         gsap.to(cassetteRef.current.position, {
           x: -0.74,
@@ -308,14 +311,19 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
           overwrite: 'auto',
         });
       } else if (vcrPhase === 'insert' || vcrPhase === 'playing') {
-        // Slide cleanly inside the Sharp VC-779E loading cavity!
+        // Slide cleanly DEEP inside the Sharp VC-779E loading cavity (front edge clears smoked door at z=0.805!)
         gsap.to(cassetteRef.current.position, {
           x: -0.74,
           y: -0.60,
-          z: -0.04,
+          z: -0.82,
           duration: 0.72,
           ease: 'power2.inOut',
           overwrite: 'auto',
+          onComplete: () => {
+            if (cassetteRef.current && vcrPhase === 'playing') {
+              cassetteRef.current.visible = false;
+            }
+          },
         });
         gsap.to(cassetteRef.current.rotation, {
           x: -Math.PI / 2,
@@ -432,11 +440,11 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
         {entry.caseStyle === 'slipcase' && (
           <group name="slipcase-shell">
             {/* Front panel */}
-            <mesh position={[0, 0, halfD - WALL_T / 2]}>
+            <mesh position={[0, 0, halfD - WALL_T / 2]} castShadow receiveShadow>
               <boxGeometry args={[CASE_W, CASE_H, WALL_T]} />
-              <meshStandardMaterial color={dimmed ? '#11100f' : edgeTrimColor} roughness={0.86} />
+              <meshStandardMaterial color={dimmed ? '#14110f' : edgeTrimColor} roughness={0.88} />
             </mesh>
-            <mesh position={[0, 0, halfD + 0.001]}>
+            <mesh position={[0, 0, halfD + 0.001]} receiveShadow>
               <planeGeometry args={[CASE_W, CASE_H]} />
               <meshPhysicalMaterial ref={registerArtMat} map={frontTex} {...outerArtMatProps} />
             </mesh>
@@ -446,11 +454,11 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
             </mesh>
 
             {/* Back panel */}
-            <mesh position={[0, 0, -(halfD - WALL_T / 2)]}>
+            <mesh position={[0, 0, -(halfD - WALL_T / 2)]} castShadow receiveShadow>
               <boxGeometry args={[CASE_W, CASE_H, WALL_T]} />
-              <meshStandardMaterial color={dimmed ? '#11100f' : edgeTrimColor} roughness={0.86} />
+              <meshStandardMaterial color={dimmed ? '#14110f' : edgeTrimColor} roughness={0.88} />
             </mesh>
-            <mesh position={[0, 0, -(halfD + 0.001)]} rotation={[0, Math.PI, 0]}>
+            <mesh position={[0, 0, -(halfD + 0.001)]} rotation={[0, Math.PI, 0]} receiveShadow>
               <planeGeometry args={[CASE_W, CASE_H]} />
               <meshPhysicalMaterial ref={registerArtMat} map={backTex} {...outerArtMatProps} />
             </mesh>
@@ -460,47 +468,47 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
             </mesh>
 
             {/* Closed Left Spine panel (-X) */}
-            <mesh position={[-(halfW - WALL_T / 2), 0, 0]}>
+            <mesh position={[-(halfW - WALL_T / 2), 0, 0]} castShadow receiveShadow>
               <boxGeometry args={[WALL_T, CASE_H, CASE_D]} />
-              <meshStandardMaterial color={dimmed ? '#11100f' : edgeTrimColor} roughness={0.86} />
+              <meshStandardMaterial color={dimmed ? '#14110f' : edgeTrimColor} roughness={0.88} />
             </mesh>
-            <mesh position={[-(halfW + 0.001), 0, 0]} rotation={[0, -Math.PI / 2, 0]}>
+            <mesh position={[-(halfW + 0.001), 0, 0]} rotation={[0, -Math.PI / 2, 0]} receiveShadow>
               <planeGeometry args={[CASE_D, CASE_H]} />
               <meshPhysicalMaterial ref={registerArtMat} map={spineTex} {...outerArtMatProps} />
             </mesh>
 
             {/* Closed Right Side Wall (+X) so cassette slides cleanly out the TOP opening! */}
-            <mesh position={[halfW - WALL_T / 2, 0, 0]}>
+            <mesh position={[halfW - WALL_T / 2, 0, 0]} castShadow receiveShadow>
               <boxGeometry args={[WALL_T, CASE_H, CASE_D]} />
-              <meshStandardMaterial color={dimmed ? '#11100f' : edgeTrimColor} roughness={0.86} />
+              <meshStandardMaterial color={dimmed ? '#14110f' : edgeTrimColor} roughness={0.88} />
             </mesh>
-            <mesh position={[halfW + 0.001, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
+            <mesh position={[halfW + 0.001, 0, 0]} rotation={[0, Math.PI / 2, 0]} receiveShadow>
               <planeGeometry args={[CASE_D, CASE_H]} />
               <meshPhysicalMaterial ref={registerArtMat} map={spineTex} {...outerArtMatProps} />
             </mesh>
 
             {/* Bottom wall (-Y) */}
-            <mesh position={[0, -(halfH - WALL_T / 2), 0]}>
+            <mesh position={[0, -(halfH - WALL_T / 2), 0]} castShadow receiveShadow>
               <boxGeometry args={[CASE_W, WALL_T, CASE_D]} />
-              <meshStandardMaterial color={dimmed ? '#11100f' : edgeTrimColor} roughness={0.9} />
+              <meshStandardMaterial color={dimmed ? '#14110f' : edgeTrimColor} roughness={0.92} />
             </mesh>
 
             {/* Exposed raw pale kraft rim around the TOP opening */}
             <mesh position={[0, halfH - 0.004, halfD - WALL_T / 2]}>
               <boxGeometry args={[CASE_W - 0.01, 0.008, WALL_T]} />
-              <meshStandardMaterial color={dimmed ? '#161513' : '#cfc2aa'} roughness={0.96} />
+              <meshStandardMaterial color={dimmed ? '#1d1a16' : '#cfc2aa'} roughness={0.96} />
             </mesh>
             <mesh position={[0, halfH - 0.004, -(halfD - WALL_T / 2)]}>
               <boxGeometry args={[CASE_W - 0.01, 0.008, WALL_T]} />
-              <meshStandardMaterial color={dimmed ? '#161513' : '#cfc2aa'} roughness={0.96} />
+              <meshStandardMaterial color={dimmed ? '#1d1a16' : '#cfc2aa'} roughness={0.96} />
             </mesh>
 
             {/* Hinged Top Cardboard Tuck-Flap (+Y edge, flips open smoothly on Click 1!) */}
             <group ref={topFlapRef} position={[0, halfH, -halfD]}>
               <group position={[0, 0, halfD]}>
-                <mesh position={[0, -WALL_T / 2, 0]}>
+                <mesh position={[0, -WALL_T / 2, 0]} castShadow>
                   <boxGeometry args={[CASE_W, WALL_T, CASE_D]} />
-                  <meshStandardMaterial color={dimmed ? '#11100f' : edgeTrimColor} roughness={0.88} />
+                  <meshStandardMaterial color={dimmed ? '#14110f' : edgeTrimColor} roughness={0.9} />
                 </mesh>
                 <mesh position={[0, 0.002, 0]} rotation={[-Math.PI / 2, 0, 0]}>
                   <planeGeometry args={[CASE_W, CASE_D]} />
@@ -523,7 +531,7 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
         {/* ======================== 2. PLASTIC CLAMSHELL ======================== */}
         {entry.caseStyle === 'clamshell' && (
           <group name="clamshell-shell">
-            <mesh position={[0, 0, -(halfD + 0.008)]}>
+            <mesh position={[0, 0, -(halfD + 0.008)]} castShadow receiveShadow>
               <boxGeometry args={[CASE_W + 0.08, CASE_H + 0.08, 0.03]} />
               <meshPhysicalMaterial {...plasticBodyMatProps} />
             </mesh>
@@ -531,19 +539,19 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
               <planeGeometry args={[CASE_W + 0.02, CASE_H + 0.02]} />
               <meshPhysicalMaterial ref={registerArtMat} map={backTex} {...outerArtMatProps} />
             </mesh>
-            <mesh position={[0, halfH + 0.025, -0.04]}>
+            <mesh position={[0, halfH + 0.025, -0.04]} castShadow receiveShadow>
               <boxGeometry args={[CASE_W + 0.08, 0.032, 0.19]} />
               <meshPhysicalMaterial {...plasticBodyMatProps} />
             </mesh>
-            <mesh position={[0, -(halfH + 0.025), -0.04]}>
+            <mesh position={[0, -(halfH + 0.025), -0.04]} castShadow receiveShadow>
               <boxGeometry args={[CASE_W + 0.08, 0.032, 0.19]} />
               <meshPhysicalMaterial {...plasticBodyMatProps} />
             </mesh>
-            <mesh position={[halfW + 0.025, 0, -0.04]}>
+            <mesh position={[halfW + 0.025, 0, -0.04]} castShadow receiveShadow>
               <boxGeometry args={[0.032, CASE_H + 0.08, 0.19]} />
               <meshPhysicalMaterial {...plasticBodyMatProps} />
             </mesh>
-            <mesh position={[-(halfW + 0.028), 0, 0]}>
+            <mesh position={[-(halfW + 0.028), 0, 0]} castShadow receiveShadow>
               <boxGeometry args={[0.032, CASE_H + 0.08, CASE_D + 0.046]} />
               <meshPhysicalMaterial {...plasticBodyMatProps} />
             </mesh>
@@ -552,10 +560,36 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
               <meshPhysicalMaterial ref={registerArtMat} map={spineTex} {...outerArtMatProps} />
             </mesh>
 
+            {/* Molded inner polypropylene retention clips & positioning posts */}
+            {[-0.64, 0.64].map((cy, idx) => (
+              <mesh key={`clip-${idx}`} position={[-(halfW - 0.008), cy, -0.088]}>
+                <cylinderGeometry args={[0.026, 0.032, 0.045, 16]} />
+                <meshPhysicalMaterial {...plasticBodyMatProps} />
+              </mesh>
+            ))}
+            {[-0.86, 0.86].map((ry, idx) => (
+              <mesh key={`inner-rail-${idx}`} position={[0, ry, -0.11]}>
+                <boxGeometry args={[CASE_W - 0.08, 0.022, 0.018]} />
+                <meshPhysicalMaterial {...plasticBodyMatProps} />
+              </mesh>
+            ))}
+            {/* Molded spine hinge knuckles */}
+            {[-0.72, -0.24, 0.24, 0.72].map((hy, idx) => (
+              <mesh key={`hinge-k-${idx}`} position={[-(halfW + 0.028), hy, halfD + 0.01]}>
+                <cylinderGeometry args={[0.02, 0.02, 0.16, 12]} />
+                <meshPhysicalMaterial {...plasticBodyMatProps} />
+              </mesh>
+            ))}
+            {/* Zero-cost dark crevice AO seam along inside spine edge */}
+            <mesh position={[-(halfW - 0.04), 0, -(halfD - 0.009)]} rotation={[0, 0, -Math.PI / 2]}>
+              <planeGeometry args={[CASE_H - 0.02, 0.16]} />
+              <meshBasicMaterial map={aoTex} transparent opacity={0.62} depthWrite={false} />
+            </mesh>
+
             {/* Hinged Front Cover (180°) */}
             <group ref={hingeRef} position={[-(halfW + 0.028), 0, halfD + 0.012]}>
               <group position={[halfW + 0.028, 0, 0]}>
-                <mesh>
+                <mesh castShadow receiveShadow>
                   <boxGeometry args={[CASE_W + 0.08, CASE_H + 0.08, 0.03]} />
                   <meshPhysicalMaterial {...plasticBodyMatProps} />
                 </mesh>
@@ -563,6 +597,22 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
                   <planeGeometry args={[CASE_W + 0.02, CASE_H + 0.02]} />
                   <meshPhysicalMaterial ref={registerArtMat} map={frontTex} {...outerArtMatProps} />
                 </mesh>
+                {/* Inner molded sleeve pocket frame lip visible when clamshell is swung open */}
+                <mesh position={[0, halfH - 0.03, -0.022]}>
+                  <boxGeometry args={[CASE_W - 0.06, 0.02, 0.016]} />
+                  <meshPhysicalMaterial {...plasticBodyMatProps} />
+                </mesh>
+                <mesh position={[0, -(halfH - 0.03), -0.022]}>
+                  <boxGeometry args={[CASE_W - 0.06, 0.02, 0.016]} />
+                  <meshPhysicalMaterial {...plasticBodyMatProps} />
+                </mesh>
+                {/* Inner snap-clasp tabs */}
+                {[-0.48, 0.48].map((ty, idx) => (
+                  <mesh key={`tab-${idx}`} position={[halfW + 0.006, ty, -0.055]}>
+                    <boxGeometry args={[0.024, 0.09, 0.038]} />
+                    <meshPhysicalMaterial {...plasticBodyMatProps} />
+                  </mesh>
+                ))}
                 <mesh position={[0, halfH + 0.025, -0.045]}>
                   <boxGeometry args={[CASE_W + 0.08, 0.028, 0.075]} />
                   <meshPhysicalMaterial {...plasticBodyMatProps} />

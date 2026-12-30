@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import type { ShelfViewMode, TextZoomZone, VhsEntry } from '../../types/vhs';
 import { setRendererAnisotropy } from '../../utils/textureCache';
 import { StudioLighting } from './StudioLighting';
+import { WalnutAlcove, type AlcoveSceneMode } from './WalnutAlcove';
 import { VcrModel } from './VcrModel';
 import { CASE_D, CASE_H, CASE_W, VhsCaseModel } from './VhsCaseModel';
 
@@ -39,20 +40,20 @@ export interface ArchiveStageProps {
 }
 
 // Zoomed-in Browse camera matching tight flowing wave curve
-const DEFAULT_BROWSE_CAM: [number, number, number] = [0, 0.2, 4.75];
-const DEFAULT_BROWSE_TARGET: [number, number, number] = [0, -0.02, 0];
+const DEFAULT_BROWSE_CAM: [number, number, number] = [0, 0.22, 5.15];
+const DEFAULT_BROWSE_TARGET: [number, number, number] = [0, -0.04, 0];
 
-// Strictly dead-centered Focus Mode framing
-const FOCUS_CAM_CLOSED: [number, number, number] = [0.22, 0.10, 3.65];
+// Strictly dead-centered Focus Mode framing (full top+bottom margin at 1280x720)
+const FOCUS_CAM_CLOSED: [number, number, number] = [0.22, 0.10, 4.35];
 const FOCUS_TARGET_CLOSED: [number, number, number] = [0, 0, 0];
 
 // Camera locks smoothly straight onto the bare VHS cassette centered at [0, 0, 0]
-const FOCUS_CAM_BARE_TAPE: [number, number, number] = [0.2, 0.08, 3.28];
+const FOCUS_CAM_BARE_TAPE: [number, number, number] = [0.2, 0.04, 4.36];
 const FOCUS_TARGET_BARE_TAPE: [number, number, number] = [0, 0, 0];
 
 // Sharp VC-779E playback stage showcase framing
-const VCR_CAM: [number, number, number] = [0.18, 0.34, 5.45];
-const VCR_TARGET: [number, number, number] = [0, -0.52, 0.22];
+const VCR_CAM: [number, number, number] = [0.16, 0.28, 5.55];
+const VCR_TARGET: [number, number, number] = [0, -0.58, 0.18];
 
 // Text zoom views updated for centered bare tape at [0,0,0]
 const TEXT_ZONE_VIEWS: Record<
@@ -68,8 +69,8 @@ const TEXT_ZONE_VIEWS: Record<
   cassetteEdge: { pos: [1.55, 0.02, 0.42], target: [0.46, 0, 0.02] },
 };
 
-// Tight cohesive wave pitch matching Reference Image 2 (DISC™ curve)
-const WAVE_SPACING = 0.76;
+// Cohesive sweeping wave pitch with clean clearance so angled boxes never clip each other
+const WAVE_SPACING = 0.88;
 
 interface RowItemProps {
   entry: VhsEntry;
@@ -137,16 +138,16 @@ const RowItem: React.FC<RowItemProps> = ({
             : 0;
 
       targetX = diff * WAVE_SPACING + neighborClear;
-      targetY = -diff * 0.22 + Math.sin(diff * 0.72) * 0.22 + easedFocus * 0.18;
-      // Strong front-to-back stepped Z layering eliminates clipping between tightly spaced cases
-      targetZ = -diff * 0.12 - absDiff * 0.34 + easedFocus * 1.05;
+      targetY = -diff * 0.2 + Math.sin(diff * 0.72) * 0.2 + easedFocus * 0.16;
+      // Clean stepped front-to-back Z depth ensures zero clipping between flanking angled boxes
+      targetZ = -diff * 0.14 - absDiff * 0.44 + easedFocus * 1.1;
 
-      const baseRotY = -0.64;
-      const heroRotY = -0.20;
+      const baseRotY = -0.52;
+      const heroRotY = -0.18;
       targetRotY = THREE.MathUtils.lerp(baseRotY, heroRotY, easedFocus);
-      targetRotX = -0.09 + easedFocus * 0.05;
-      targetRotZ = THREE.MathUtils.lerp(0.18, 0.04, easedFocus);
-      scaleTarget = THREE.MathUtils.lerp(0.86, 1.06, easedFocus);
+      targetRotX = -0.07 + easedFocus * 0.04;
+      targetRotZ = THREE.MathUtils.lerp(0.14, 0.03, easedFocus);
+      scaleTarget = THREE.MathUtils.lerp(0.84, 1.04, easedFocus);
     } else {
       // Classic tight upright Shelf row
       const pushOut =
@@ -320,11 +321,14 @@ const InnerStage: React.FC<InnerStageProps> = ({
         pos = [...FOCUS_CAM_BARE_TAPE];
         target = [...FOCUS_TARGET_BARE_TAPE];
       } else if (focusStep === 1 && focusedEntry.caseStyle === 'rigid_box') {
-        pos = [0.24, 0.88, 5.05];
-        target = [0, 0.68, 0];
+        pos = [0.24, 0.88, 5.45];
+        target = [0, 0.58, 0];
       } else if (focusStep === 1 && focusedEntry.caseStyle === 'clamshell') {
-        pos = [0.12, 0.12, 4.65];
-        target = [-0.28, 0, 0];
+        pos = [0.10, 0.08, 5.05];
+        target = [-0.26, 0, 0];
+      } else if (focusStep === 1) {
+        pos = [0.20, 0.24, 5.15];
+        target = [0, 0.18, 0];
       } else {
         pos = [...FOCUS_CAM_CLOSED];
         target = [...FOCUS_TARGET_CLOSED];
@@ -435,13 +439,22 @@ const InnerStage: React.FC<InnerStageProps> = ({
     tgtTween.current?.kill();
   };
 
+  const sceneMode: AlcoveSceneMode = focusedEntry
+    ? vcrPhase !== 'idle'
+      ? 'vcr'
+      : 'focus'
+    : viewMode;
+
   return (
     <>
-      <color attach="background" args={['#000000']} />
+      <color attach="background" args={['#090604']} />
+      <fog attach="fog" args={['#090604', 7.2, 16.5]} />
 
-      <StudioLighting focused={Boolean(focusedEntry)} dimAmbient={!focusedEntry} />
+      <StudioLighting mode={sceneMode} vcrPlaying={vcrPhase === 'playing'} />
 
-      <group ref={bgGroupRef}>
+      <WalnutAlcove mode={sceneMode} entries={entries} wearLevel={wearLevel} />
+
+      <group ref={bgGroupRef} visible={!focusedEntry || vcrPhase === 'idle'}>
         {entries.map((entry, idx) => (
           <RowItem
             key={entry.id}
@@ -487,12 +500,6 @@ const InnerStage: React.FC<InnerStageProps> = ({
           />
         </group>
       )}
-
-      {/* Faint glossy OLED floor reflection cue */}
-      <mesh position={[0, -1.3, -1.1]} rotation={[-Math.PI / 2, 0, 0]} visible={!focusedEntry}>
-        <planeGeometry args={[30, 12]} />
-        <meshStandardMaterial color="#020203" roughness={0.18} metalness={0.72} transparent opacity={0.46} />
-      </mesh>
 
       <OrbitControls
         ref={controlsRef}
@@ -604,7 +611,7 @@ export const ArchiveStage: React.FC<ArchiveStageProps> = (props) => {
   return (
     <div
       ref={containerRef}
-      className="relative h-full w-full touch-none bg-[#000000]"
+      className="relative h-full w-full touch-none bg-[#090604]"
       onWheel={handleWheel}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
@@ -621,6 +628,7 @@ export const ArchiveStage: React.FC<ArchiveStageProps> = (props) => {
       }}
     >
       <Canvas
+        shadows="soft"
         dpr={[1, 2]}
         camera={{ position: DEFAULT_BROWSE_CAM, fov: 36, near: 0.08, far: 45 }}
         gl={{
@@ -628,7 +636,7 @@ export const ArchiveStage: React.FC<ArchiveStageProps> = (props) => {
           alpha: false,
           powerPreference: 'high-performance',
           toneMapping: THREE.ACESFilmicToneMapping,
-          toneMappingExposure: 1.12,
+          toneMappingExposure: 1.06,
         }}
         onPointerMissed={() => {
           if (props.focusedId) props.onEmptyClick();

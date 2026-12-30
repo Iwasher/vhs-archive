@@ -117,8 +117,8 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
         <span>Back</span>
       </button>
 
-      {/* Whisper-quiet bottom-left gesture cue */}
-      <p className="pointer-events-none fixed bottom-6 left-6 hidden font-mono text-[10px] tracking-[0.1em] text-white/35 md:block sm:left-8">
+      {/* Whisper-quiet bottom-left gesture cue (capped so it never overlaps center button) */}
+      <p className="pointer-events-none fixed bottom-6 left-6 hidden max-w-[calc(50vw-138px)] truncate font-mono text-[10px] tracking-[0.08em] text-white/38 md:block sm:left-8">
         {hintText}
       </p>
 
@@ -130,7 +130,7 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
               id="btn-focus-play-vcr"
               type="button"
               onClick={onPlayVcr}
-              className="group flex items-center gap-2.5 border border-white/30 bg-black/85 px-6 py-2 text-[10px] font-semibold uppercase tracking-[0.24em] text-white backdrop-blur-md transition-all hover:border-white hover:bg-white hover:text-black"
+              className="group flex items-center gap-2.5 border border-[#ffca7a]/70 bg-[#120b05]/90 px-6 py-2 text-[10px] font-semibold uppercase tracking-[0.24em] text-[#fff2d6] shadow-[0_0_24px_rgba(255,168,66,0.34),inset_0_0_12px_rgba(255,168,66,0.12)] backdrop-blur-md transition-all hover:border-[#ffdca0] hover:bg-[#ffcf84] hover:text-black hover:shadow-[0_0_32px_rgba(255,180,82,0.58)]"
             >
               <Play className="h-3 w-3 fill-current" />
               <span>Play in VCR</span>
@@ -141,7 +141,7 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
               type="button"
               onClick={onEjectVcr}
               disabled={vcrPhase !== 'playing'}
-              className="flex items-center gap-2.5 border border-[#56ffa8]/55 bg-[#07120e]/90 px-6 py-2 text-[10px] font-semibold uppercase tracking-[0.24em] text-[#56ffa8] backdrop-blur-md transition-all hover:border-[#56ffa8] hover:bg-[#56ffa8] hover:text-black disabled:opacity-60"
+              className="flex items-center gap-2.5 border border-[#56ffa8]/65 bg-[#06120c]/92 px-6 py-2 text-[10px] font-semibold uppercase tracking-[0.24em] text-[#66ffb2] shadow-[0_0_22px_rgba(62,255,156,0.28),inset_0_0_12px_rgba(62,255,156,0.12)] backdrop-blur-md transition-all hover:border-[#66ffb2] hover:bg-[#56ffa8] hover:text-black disabled:opacity-60"
             >
               <Square className="h-2.5 w-2.5 fill-current" />
               <span>{vcrPhase === 'playing' ? 'Eject Tape' : 'Inserting…'}</span>
