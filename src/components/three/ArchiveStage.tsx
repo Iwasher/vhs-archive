@@ -7,6 +7,8 @@ import * as THREE from 'three';
 import type { ShelfViewMode, TextZoomZone, VhsEntry } from '../../types/vhs';
 import { setRendererAnisotropy } from '../../utils/textureCache';
 import { StudioLighting } from './StudioLighting';
+import { WalnutAlcove } from './WalnutAlcove';
+import { PostPipeline } from './PostPipeline';
 import { VcrModel } from './VcrModel';
 import { CASE_D, CASE_H, CASE_W, VhsCaseModel } from './VhsCaseModel';
 
@@ -18,6 +20,7 @@ export interface ArchiveStageProps {
   viewMode: ShelfViewMode;
   wearLevel: number;
   enableParallax: boolean;
+  crtEnabled: boolean;
   /** null = Browse carousel mode, string = Focus Mode on that entry ID */
   focusedId: string | null;
   /** 0 = closed, 1 = top flap/lid open + peek, 2 = box exited completely & bare tape centered */
@@ -242,6 +245,7 @@ const InnerStage: React.FC<InnerStageProps> = ({
   viewMode,
   wearLevel,
   enableParallax,
+  crtEnabled,
   focusedId,
   focusStep,
   zoomZone,
@@ -435,13 +439,22 @@ const InnerStage: React.FC<InnerStageProps> = ({
     tgtTween.current?.kill();
   };
 
+  const sceneMode: 'wave' | 'shelf' | 'focus' | 'vcr' =
+    focusedEntry && vcrPhase !== 'idle'
+      ? 'vcr'
+      : focusedEntry
+        ? 'focus'
+        : viewMode;
+
   return (
     <>
-      <color attach="background" args={['#000000']} />
+      <color attach="background" args={['#090604']} />
 
-      <StudioLighting focused={Boolean(focusedEntry)} dimAmbient={!focusedEntry} />
+      <StudioLighting mode={sceneMode} dimAmbient={!focusedEntry} />
 
-      <group ref={bgGroupRef}>
+      <WalnutAlcove mode={sceneMode} entries={entries} wearLevel={wearLevel} />
+
+      <group ref={bgGroupRef} visible={!focusedEntry || (vcrPhase === 'idle' && focusStep === 0)}>
         {entries.map((entry, idx) => (
           <RowItem
             key={entry.id}
@@ -488,12 +501,6 @@ const InnerStage: React.FC<InnerStageProps> = ({
         </group>
       )}
 
-      {/* Faint glossy OLED floor reflection cue */}
-      <mesh position={[0, -1.3, -1.1]} rotation={[-Math.PI / 2, 0, 0]} visible={!focusedEntry}>
-        <planeGeometry args={[30, 12]} />
-        <meshStandardMaterial color="#020203" roughness={0.18} metalness={0.72} transparent opacity={0.46} />
-      </mesh>
-
       <OrbitControls
         ref={controlsRef}
         enabled={Boolean(focusedEntry) && vcrPhase === 'idle'}
@@ -506,6 +513,8 @@ const InnerStage: React.FC<InnerStageProps> = ({
         zoomSpeed={0.95}
         onStart={cancelCamTweens}
       />
+
+      <PostPipeline crtEnabled={crtEnabled} />
     </>
   );
 };
@@ -624,11 +633,10 @@ export const ArchiveStage: React.FC<ArchiveStageProps> = (props) => {
         dpr={[1, 2]}
         camera={{ position: DEFAULT_BROWSE_CAM, fov: 36, near: 0.08, far: 45 }}
         gl={{
-          antialias: true,
+          antialias: false,
           alpha: false,
           powerPreference: 'high-performance',
-          toneMapping: THREE.ACESFilmicToneMapping,
-          toneMappingExposure: 1.12,
+          toneMapping: THREE.NoToneMapping,
         }}
         onPointerMissed={() => {
           if (props.focusedId) props.onEmptyClick();

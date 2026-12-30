@@ -130,7 +130,7 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
               id="btn-focus-play-vcr"
               type="button"
               onClick={onPlayVcr}
-              className="group flex items-center gap-2.5 border border-white/30 bg-black/85 px-6 py-2 text-[10px] font-semibold uppercase tracking-[0.24em] text-white backdrop-blur-md transition-all hover:border-white hover:bg-white hover:text-black"
+              className="group flex items-center gap-2.5 border border-[#e6b878]/65 bg-black/85 px-6 py-2 text-[10px] font-semibold uppercase tracking-[0.24em] text-[#ffeed6] shadow-[0_0_20px_rgba(235,160,72,0.26)] backdrop-blur-md transition-all hover:border-[#ffd79a] hover:bg-[#e6b878] hover:text-black hover:shadow-[0_0_28px_rgba(235,160,72,0.45)]"
             >
               <Play className="h-3 w-3 fill-current" />
               <span>Play in VCR</span>
@@ -141,7 +141,7 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
               type="button"
               onClick={onEjectVcr}
               disabled={vcrPhase !== 'playing'}
-              className="flex items-center gap-2.5 border border-[#56ffa8]/55 bg-[#07120e]/90 px-6 py-2 text-[10px] font-semibold uppercase tracking-[0.24em] text-[#56ffa8] backdrop-blur-md transition-all hover:border-[#56ffa8] hover:bg-[#56ffa8] hover:text-black disabled:opacity-60"
+              className="flex items-center gap-2.5 border border-[#56ffa8]/60 bg-[#07120e]/90 px-6 py-2 text-[10px] font-semibold uppercase tracking-[0.24em] text-[#56ffa8] shadow-[0_0_20px_rgba(86,255,168,0.24)] backdrop-blur-md transition-all hover:border-[#56ffa8] hover:bg-[#56ffa8] hover:text-black disabled:opacity-60"
             >
               <Square className="h-2.5 w-2.5 fill-current" />
               <span>{vcrPhase === 'playing' ? 'Eject Tape' : 'Inserting…'}</span>

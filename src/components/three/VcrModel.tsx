@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import gsap from 'gsap';
 import * as THREE from 'three';
+import { getBrushedMetalPbr, getMoldedPlasticPbr } from '../../utils/proceduralPbr';
 
 interface VcrModelProps {
   /** Controls visibility & entrance animation of the Sharp VC-779E deck */
@@ -360,48 +361,49 @@ export const VcrModel: React.FC<VcrModelProps> = ({
   const ejectTex = useMemo(() => makeButtonLabelCanvas('EJECT', '⏏'), []);
   const vhsBadgeTex = useMemo(() => makeVhsBadgeCanvas(), []);
   const upperBarTex = useMemo(() => makeUpperButtonBarCanvas(), []);
+  const brushedPbr = useMemo(() => getBrushedMetalPbr(3, 1, 8), []);
+  const satinPlasticPbr = useMemo(() => getMoldedPlasticPbr(3, 1, 8), []);
 
   const drawRedLed = (counterText: string, modeLabel: string, active: boolean) => {
     const ctx = vfdCanvas.getContext('2d')!;
-    ctx.fillStyle = '#0e0304';
+    ctx.fillStyle = '#0c0203';
     ctx.fillRect(0, 0, 512, 128);
 
     // Subtle smoked-glass phosphor bloom behind active digits
     if (active) {
       const bloom = ctx.createRadialGradient(256, 68, 12, 256, 68, 220);
-      bloom.addColorStop(0, 'rgba(255, 50, 42, 0.28)');
-      bloom.addColorStop(0.55, 'rgba(220, 28, 22, 0.10)');
+      bloom.addColorStop(0, 'rgba(255, 62, 36, 0.34)');
+      bloom.addColorStop(0.55, 'rgba(220, 32, 22, 0.12)');
       bloom.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = bloom;
       ctx.fillRect(0, 0, 512, 128);
     }
 
-    // Upper horizontal red indicator segment bar (matches VC-779E photo!)
+    // Upper horizontal red/orange indicator segment level meter
     for (let i = 0; i < 16; i++) {
       const lit = active ? i < 12 : i < 2;
-      ctx.fillStyle = lit ? '#ff3a30' : 'rgba(180, 30, 28, 0.18)';
+      ctx.fillStyle = lit ? '#ff4a2e' : 'rgba(180, 30, 28, 0.16)';
       ctx.fillRect(26 + i * 29, 18, 20, 9);
     }
 
     // Left mode / CLOCK indicator
-    ctx.fillStyle = active ? '#ff5c52' : '#9c2622';
+    ctx.fillStyle = active ? '#ff6944' : '#9c2622';
     ctx.font = '700 22px "JetBrains Mono", monospace';
     ctx.textAlign = 'left';
     ctx.fillText(modeLabel, 26, 56);
 
-    ctx.fillStyle = 'rgba(255, 76, 66, 0.72)';
+    ctx.fillStyle = 'rgba(255, 92, 62, 0.82)';
     ctx.font = '600 15px "JetBrains Mono", monospace';
     ctx.fillText('SP · 4-HEAD', 26, 98);
 
-    // Crisp glowing red counter digits
-    ctx.fillStyle = active ? '#ff4438' : '#b82c26';
+    // Crisp glowing red/orange counter digits
+    ctx.fillStyle = active ? '#ff5533' : '#b82c26';
     ctx.font = '700 50px "JetBrains Mono", monospace';
     ctx.textAlign = 'right';
     ctx.fillText(counterText, 488, 86);
 
-    // Faint lower dot-matrix scale line
     for (let i = 0; i < 28; i++) {
-      ctx.fillStyle = active && i % 2 === 0 ? 'rgba(255,68,56,0.5)' : 'rgba(160,28,28,0.16)';
+      ctx.fillStyle = active && i % 2 === 0 ? 'rgba(255,82,48,0.55)' : 'rgba(160,28,28,0.16)';
       ctx.fillRect(26 + i * 16.5, 108, 10, 5);
     }
 
@@ -431,11 +433,11 @@ export const VcrModel: React.FC<VcrModelProps> = ({
     }
   });
 
-  // Slide VCR deck smoothly into lower-center stage
+  // Slide VCR deck smoothly onto walnut console
   useEffect(() => {
     if (!deckRef.current) return;
     gsap.to(deckRef.current.position, {
-      y: visible ? -0.82 : -3.6,
+      y: visible ? -0.78 : -3.6,
       z: visible ? 0.35 : -0.7,
       duration: 0.72,
       ease: visible ? 'power3.out' : 'power3.in',
@@ -443,7 +445,6 @@ export const VcrModel: React.FC<VcrModelProps> = ({
     });
   }, [visible]);
 
-  // Hinged cassette loading flap door swings inward cleanly
   useEffect(() => {
     if (!doorRef.current) return;
     gsap.to(doorRef.current.rotation, {
@@ -454,7 +455,6 @@ export const VcrModel: React.FC<VcrModelProps> = ({
     });
   }, [doorOpen]);
 
-  // Tactile button depression animation
   useEffect(() => {
     if (operateBtnRef.current) {
       gsap.to(operateBtnRef.current.position, {
@@ -474,54 +474,84 @@ export const VcrModel: React.FC<VcrModelProps> = ({
 
   return (
     <group ref={deckRef} position={[0, -3.6, -0.7]}>
-      {/* Main brushed charcoal metal chassis */}
+      {/* Main brushed charcoal metal chassis with normalMap + roughnessMap */}
       <mesh position={[0, 0, -0.62]}>
         <boxGeometry args={[4.2, 0.84, 2.04]} />
         <meshPhysicalMaterial
-          color="#191a1f"
-          roughness={0.42}
-          metalness={0.58}
+          color="#1f2025"
+          roughness={0.44}
+          roughnessMap={brushedPbr.roughnessMap}
+          normalMap={brushedPbr.normalMap}
+          normalScale={new THREE.Vector2(0.28, 0.28)}
+          metalness={0.62}
           clearcoat={0.22}
-          clearcoatRoughness={0.38}
+          clearcoatRoughness={0.36}
         />
       </mesh>
+
+      {/* Slotted top cooling vents on left side of chassis (matching Target Image 2) */}
+      {Array.from({ length: 14 }, (_, i) => (
+        <mesh key={`vent-${i}`} position={[-1.45 + i * 0.085, 0.422, -0.35]}>
+          <boxGeometry args={[0.042, 0.008, 0.72]} />
+          <meshStandardMaterial color="#09090b" roughness={0.95} />
+        </mesh>
+      ))}
 
       {/* Recessed top seam bevel */}
       <mesh position={[0, 0.425, 0.38]}>
         <boxGeometry args={[4.22, 0.025, 0.08]} />
-        <meshPhysicalMaterial color="#111216" roughness={0.28} metalness={0.62} />
+        <meshPhysicalMaterial
+          color="#131418"
+          roughness={0.3}
+          normalMap={brushedPbr.normalMap}
+          metalness={0.64}
+        />
       </mesh>
 
-      {/* Upper front molded fascia plate */}
+      {/* Upper front satin molded fascia */}
       <mesh position={[0, 0.225, 0.42]}>
         <boxGeometry args={[4.22, 0.36, 0.06]} />
         <meshPhysicalMaterial
-          color="#1c1d22"
-          roughness={0.34}
+          color="#1d1e23"
+          roughness={0.36}
+          roughnessMap={satinPlasticPbr.roughnessMap}
+          normalMap={satinPlasticPbr.normalMap}
+          normalScale={new THREE.Vector2(0.22, 0.22)}
           metalness={0.45}
-          clearcoat={0.35}
+          clearcoat={0.32}
           clearcoatRoughness={0.28}
         />
       </mesh>
 
-      {/* Iconic metallic champagne-gold horizontal trim bar dividing upper & lower deck */}
+      {/* Metallic champagne-gold horizontal trim bar dividing upper & lower deck */}
       <mesh position={[0, 0.036, 0.458]}>
-        <boxGeometry args={[4.22, 0.024, 0.02]} />
-        <meshStandardMaterial color="#d2c299" roughness={0.22} metalness={0.94} />
+        <boxGeometry args={[4.22, 0.024, 0.022]} />
+        <meshStandardMaterial color="#d8c699" roughness={0.2} metalness={0.95} />
       </mesh>
 
       {/* Lower front charcoal fascia with full VC-779E silk-screen */}
       <mesh position={[0, -0.175, 0.42]}>
         <boxGeometry args={[4.22, 0.4, 0.06]} />
-        <meshPhysicalMaterial color="#17181c" roughness={0.46} metalness={0.38} />
+        <meshPhysicalMaterial
+          color="#18191d"
+          roughness={0.44}
+          roughnessMap={brushedPbr.roughnessMap}
+          normalMap={brushedPbr.normalMap}
+          metalness={0.42}
+        />
       </mesh>
       <mesh position={[0, -0.175, 0.451]}>
         <planeGeometry args={[4.2, 0.39]} />
-        <meshStandardMaterial map={lowerTex} roughness={0.52} metalness={0.25} />
+        <meshStandardMaterial
+          map={lowerTex}
+          roughnessMap={brushedPbr.roughnessMap}
+          roughness={0.48}
+          metalness={0.28}
+        />
       </mesh>
 
       {/* Lower recessed plinth lip & dark rubber feet */}
-      <mesh position={[0, -0.40, 0.36]}>
+      <mesh position={[0, -0.4, 0.36]}>
         <boxGeometry args={[4.02, 0.05, 1.9]} />
         <meshStandardMaterial color="#101114" roughness={0.65} metalness={0.35} />
       </mesh>
@@ -538,7 +568,7 @@ export const VcrModel: React.FC<VcrModelProps> = ({
         <meshStandardMaterial map={vhsBadgeTex} roughness={0.45} metalness={0.2} />
       </mesh>
 
-      {/* Dark recessed cassette slot cavity (interior depth visible behind glass flap!) */}
+      {/* Dark recessed cassette slot cavity */}
       <mesh position={[-0.74, 0.23, 0.432]}>
         <boxGeometry args={[1.82, 0.29, 0.06]} />
         <meshStandardMaterial color="#060608" roughness={0.96} />
@@ -548,11 +578,11 @@ export const VcrModel: React.FC<VcrModelProps> = ({
       <group ref={doorRef} position={[-0.74, 0.37, 0.455]}>
         <group position={[0, -0.14, 0]}>
           <mesh>
-            <boxGeometry args={[1.80, 0.27, 0.022]} />
+            <boxGeometry args={[1.8, 0.27, 0.022]} />
             <meshPhysicalMaterial
               map={flapTex}
               transparent
-              opacity={0.94}
+              opacity={0.93}
               roughness={0.07}
               metalness={0.18}
               clearcoat={1.0}
@@ -563,13 +593,13 @@ export const VcrModel: React.FC<VcrModelProps> = ({
         </group>
       </group>
 
-      {/* Center-right multi-system matrix indicator panel (AUTO/PAL/SECAM/MESECAM/NTSC) */}
+      {/* Center-right multi-system matrix indicator panel */}
       <mesh position={[0.48, 0.25, 0.452]}>
         <planeGeometry args={[0.66, 0.245]} />
         <meshStandardMaterial map={matrixTex} roughness={0.34} metalness={0.28} />
       </mesh>
 
-      {/* Upper-right recessed red LED/VFD digital display readout */}
+      {/* Upper-right recessed red/orange LED/VFD display readout — selective Bloom target */}
       <mesh position={[1.44, 0.25, 0.448]}>
         <boxGeometry args={[1.18, 0.255, 0.02]} />
         <meshStandardMaterial color="#0b0304" roughness={0.2} metalness={0.35} />
@@ -579,25 +609,27 @@ export const VcrModel: React.FC<VcrModelProps> = ({
         <meshStandardMaterial
           map={vfdTex}
           emissiveMap={vfdTex}
-          emissive="#ff2d26"
-          emissiveIntensity={playing ? 1.55 : 0.95}
+          emissive="#ff4226"
+          emissiveIntensity={playing ? 2.25 : 1.45}
+          toneMapped={false}
           roughness={0.08}
-          metalness={0.1}
+          metalness={0.05}
         />
       </mesh>
 
-      {/* Under-display control strip labels (TIME, CLOCK, RESET, MEMORY, CHANNEL) */}
+      {/* Under-display control strip labels */}
       <mesh position={[1.12, 0.088, 0.452]}>
         <planeGeometry args={[1.76, 0.07]} />
         <meshStandardMaterial map={upperBarTex} roughness={0.45} metalness={0.25} />
       </mesh>
-      {/* Glowing tiny red TIME LED dot */}
+      {/* Glowing tiny red TIME LED dot (selective Bloom) */}
       <mesh position={[0.56, 0.095, 0.458]}>
         <sphereGeometry args={[0.015, 10, 10]} />
         <meshStandardMaterial
-          color="#ff3b30"
-          emissive="#ff2018"
-          emissiveIntensity={visible ? 2.4 : 0.3}
+          color="#ff4a30"
+          emissive="#ff3320"
+          emissiveIntensity={visible ? 3.2 : 0.4}
+          toneMapped={false}
         />
       </mesh>
       {/* Tactile slim dark rocker keys under display */}
@@ -608,12 +640,22 @@ export const VcrModel: React.FC<VcrModelProps> = ({
         </mesh>
       ))}
 
-      {/* Lower-left tactile square OPERATE & EJECT buttons */}
+      {/* Lower-left tactile square OPERATE & EJECT buttons + glowing red OPERATE LED strip */}
+      <mesh position={[-1.82, -0.025, 0.457]}>
+        <boxGeometry args={[0.16, 0.016, 0.01]} />
+        <meshStandardMaterial
+          color="#ff4b30"
+          emissive="#ff331a"
+          emissiveIntensity={visible ? 2.9 : 0.2}
+          toneMapped={false}
+        />
+      </mesh>
       <mesh ref={operateBtnRef} position={[-1.82, -0.16, 0.468]}>
         <boxGeometry args={[0.24, 0.19, 0.04]} />
         <meshPhysicalMaterial
           map={operateTex}
           roughness={0.38}
+          normalMap={satinPlasticPbr.normalMap}
           metalness={0.35}
           clearcoat={0.28}
         />
@@ -638,6 +680,7 @@ export const VcrModel: React.FC<VcrModelProps> = ({
         <meshPhysicalMaterial
           map={ejectTex}
           roughness={0.38}
+          normalMap={satinPlasticPbr.normalMap}
           metalness={0.35}
           clearcoat={0.28}
         />

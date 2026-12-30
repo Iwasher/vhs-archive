@@ -8,8 +8,8 @@ A standalone Windows desktop application (Electron + React + Three.js + GSAP) in
 
 Go to the **[Releases](https://github.com/Iwasher/vhs-archive/releases)** page and grab the latest release:
 
-- **`VHS-Archive-1.3.0-x64-Portable.exe`** — Standalone portable app (double-click to run, no install required).
-- **`VHS-Archive-1.3.0-x64-Setup.exe`** — Full Windows installer with Start Menu & desktop shortcuts.
+- **`VHS-Archive-1.4.0-x64-Portable.exe`** — Standalone portable app (double-click to run, no install required).
+- **`VHS-Archive-1.4.0-x64-Setup.exe`** — Full Windows installer with Start Menu & desktop shortcuts.
 - **Source code (`zip` / `tar.gz`)** — Full source archive if you want to run or modify it locally.
 - **AI Zip Pack Format:** See [`AI_ZIP_FORMAT.md`](AI_ZIP_FORMAT.md) to import custom VHS packs (covers, logo decal, album stills, summary, IMDb, trailer & links) in one `.zip`.
 

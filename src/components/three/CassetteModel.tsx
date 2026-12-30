@@ -2,7 +2,8 @@ import React, { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { TextZoomZone, VhsEntry } from '../../types/vhs';
-import { getBumpMap, getRoughnessMap, getVhsSlotTexture } from '../../utils/textureCache';
+import { getVhsSlotTexture } from '../../utils/textureCache';
+import { getMoldedPlasticPbr } from '../../utils/proceduralPbr';
 
 interface CassetteModelProps {
   entry: VhsEntry;
@@ -98,31 +99,32 @@ export const CassetteModel: React.FC<CassetteModelProps> = ({
     [entry.id, entry.textures.cassetteSpine, entry.updatedAt, entry.title, entry.year, entry.palette.primary, entry.palette.accent]
   );
 
-  const plasticRoughness = useMemo(() => getRoughnessMap('plastic'), []);
-  const plasticBump = useMemo(() => getBumpMap('plastic'), []);
+  const plasticPbr = useMemo(() => getMoldedPlasticPbr(2, 3, 8), []);
 
   const shellMat = useMemo(
     () =>
       new THREE.MeshStandardMaterial({
-        color: '#28282d',
-        roughness: 0.48,
-        roughnessMap: plasticRoughness,
-        bumpMap: plasticBump,
-        bumpScale: 0.004,
+        color: '#202024',
+        roughness: 0.44,
+        roughnessMap: plasticPbr.roughnessMap,
+        normalMap: plasticPbr.normalMap,
+        normalScale: new THREE.Vector2(0.32, 0.32),
         metalness: 0.14,
       }),
-    [plasticRoughness, plasticBump]
+    [plasticPbr]
   );
 
   const flapMat = useMemo(
     () =>
       new THREE.MeshStandardMaterial({
-        color: '#34343a',
-        roughness: 0.36,
-        roughnessMap: plasticRoughness,
+        color: '#2a2a30',
+        roughness: 0.32,
+        roughnessMap: plasticPbr.roughnessMap,
+        normalMap: plasticPbr.normalMap,
+        normalScale: new THREE.Vector2(0.22, 0.22),
         metalness: 0.16,
       }),
-    [plasticRoughness]
+    [plasticPbr]
   );
 
   const screwMat = useMemo(

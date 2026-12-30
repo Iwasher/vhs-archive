@@ -393,6 +393,7 @@ const ArchiveApp: React.FC = () => {
             viewMode={viewMode}
             wearLevel={db.settings.wearLevel}
             enableParallax={db.settings.enableParallax}
+            crtEnabled={crtEnabled}
             focusedId={focusedId}
             focusStep={focusStep}
             zoomZone={zoomZone}

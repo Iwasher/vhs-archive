@@ -4,11 +4,10 @@ import gsap from 'gsap';
 import * as THREE from 'three';
 import type { TextZoomZone, VhsEntry } from '../../types/vhs';
 import {
-  getBumpMap,
-  getRoughnessMap,
   getVhsSlotTexture,
   getVhsTopFlapTexture,
 } from '../../utils/textureCache';
+import { getCardboardPbr, getMoldedPlasticPbr } from '../../utils/proceduralPbr';
 import { CassetteModel } from './CassetteModel';
 
 export const CASE_W = 1.04;
@@ -88,16 +87,13 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
   const isClamshell = entry.caseStyle === 'clamshell';
   const isRigid = entry.caseStyle === 'rigid_box';
 
-  const roughnessMap = useMemo(
-    () => getRoughnessMap(isClamshell ? 'plastic' : 'cardboard'),
+  const pbrSet = useMemo(
+    () => (isClamshell ? getMoldedPlasticPbr(2, 2, 8) : getCardboardPbr(8)),
     [isClamshell]
   );
-  const bumpMap = useMemo(
-    () => getBumpMap(isClamshell ? 'plastic' : 'cardboard'),
-    [isClamshell]
-  );
+  const plasticPbr = useMemo(() => getMoldedPlasticPbr(2, 2, 8), []);
 
-  const shellColor = isClamshell ? '#1c1c20' : isRigid ? '#1d1b19' : '#2e2924';
+  const shellColor = isClamshell ? '#19191d' : isRigid ? '#1d1b19' : '#2e2924';
   const innerKraftColor = isClamshell ? '#141416' : isRigid ? '#201c1a' : '#8f7d64';
   const edgeTrimColor = entry.palette.primary;
 
@@ -113,7 +109,7 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
 
   useFrame((_, rawDelta) => {
     const delta = Math.min(rawDelta, 0.05);
-    targetTintColor.set(dimmed ? '#2b2b2e' : '#ffffff');
+    targetTintColor.set(dimmed ? '#2f2b27' : '#ffffff');
     const alpha = 1 - Math.exp(-8 * delta);
     currentTint.current.lerp(targetTintColor, alpha);
     for (const mat of artMatsRef.current) {
@@ -123,49 +119,51 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
 
   const outerArtMatProps = isClamshell
     ? {
-        roughness: 0.22,
-        roughnessMap,
-        bumpMap,
-        bumpScale: 0.004,
-        metalness: 0.08,
+        roughness: 0.24,
+        roughnessMap: pbrSet.roughnessMap,
+        normalMap: pbrSet.normalMap,
+        normalScale: new THREE.Vector2(0.18, 0.18),
+        metalness: 0.06,
         clearcoat: 0.96,
-        clearcoatRoughness: 0.1,
-        reflectivity: 0.95,
+        clearcoatRoughness: 0.12,
+        reflectivity: 0.92,
         envMapIntensity: 1.35,
       }
     : isRigid
       ? {
-          roughness: 0.68,
-          roughnessMap,
-          bumpMap,
-          bumpScale: 0.007,
-          metalness: 0.05,
-          clearcoat: 0.42,
-          clearcoatRoughness: 0.28,
-          reflectivity: 0.68,
+          roughness: 0.72,
+          roughnessMap: pbrSet.roughnessMap,
+          normalMap: pbrSet.normalMap,
+          normalScale: new THREE.Vector2(0.32, 0.32),
+          metalness: 0.04,
+          clearcoat: 0.36,
+          clearcoatRoughness: 0.34,
+          reflectivity: 0.65,
           envMapIntensity: 1.15,
         }
       : {
-          // Laminated vintage cardboard slipcase catches subtle moving reflections on worn stock!
-          roughness: 0.72,
-          roughnessMap,
-          bumpMap,
-          bumpScale: 0.008,
-          metalness: 0.04,
-          clearcoat: 0.46,
-          clearcoatRoughness: 0.3,
-          reflectivity: 0.65,
-          envMapIntensity: 1.15,
+          // Matte-vs-satin vintage cardboard slipcase catching directional warm highlights!
+          roughness: 0.78,
+          roughnessMap: pbrSet.roughnessMap,
+          normalMap: pbrSet.normalMap,
+          normalScale: new THREE.Vector2(0.38, 0.38),
+          metalness: 0.03,
+          clearcoat: 0.34,
+          clearcoatRoughness: 0.38,
+          reflectivity: 0.62,
+          envMapIntensity: 1.12,
         };
 
   const plasticBodyMatProps = isClamshell
     ? {
         color: dimmed ? '#0a0a0c' : shellColor,
-        roughness: 0.2,
-        roughnessMap,
+        roughness: 0.36,
+        roughnessMap: plasticPbr.roughnessMap,
+        normalMap: plasticPbr.normalMap,
+        normalScale: new THREE.Vector2(0.28, 0.28),
         metalness: 0.12,
-        clearcoat: 0.9,
-        clearcoatRoughness: 0.12,
+        clearcoat: 0.65,
+        clearcoatRoughness: 0.22,
       }
     : {
         color: dimmed ? '#0e0c0b' : innerKraftColor,
@@ -547,6 +545,19 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
               <boxGeometry args={[0.032, CASE_H + 0.08, CASE_D + 0.046]} />
               <meshPhysicalMaterial {...plasticBodyMatProps} />
             </mesh>
+            {/* Molded polypropylene hinge knuckles & inner cassette retention clips (target image 3) */}
+            {[-0.68, 0, 0.68].map((ky, i) => (
+              <mesh key={`knuckle-${i}`} position={[-(halfW + 0.01), ky, halfD + 0.01]}>
+                <cylinderGeometry args={[0.022, 0.022, 0.16, 12]} />
+                <meshPhysicalMaterial {...plasticBodyMatProps} />
+              </mesh>
+            ))}
+            {[-0.52, 0.52].map((cy, i) => (
+              <mesh key={`clip-${i}`} position={[halfW + 0.014, cy, 0.02]}>
+                <boxGeometry args={[0.036, 0.16, 0.09]} />
+                <meshPhysicalMaterial {...plasticBodyMatProps} />
+              </mesh>
+            ))}
             <mesh position={[-(halfW + 0.046), 0, 0]} rotation={[0, -Math.PI / 2, 0]}>
               <planeGeometry args={[CASE_D + 0.02, CASE_H + 0.02]} />
               <meshPhysicalMaterial ref={registerArtMat} map={spineTex} {...outerArtMatProps} />
