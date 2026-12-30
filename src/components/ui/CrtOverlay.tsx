@@ -12,13 +12,13 @@ interface CrtOverlayProps {
 export const CrtOverlay: React.FC<CrtOverlayProps> = ({ enabled, onToggle }) => {
   return (
     <>
-      {/* Subtle always-on warm-dark atmospheric vignette matching reference depth (pointer-events: none) */}
+      {/* Subtle always-on pure-black edge vignette (pointer-events: none) */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 z-[15]"
         style={{
           background:
-            'radial-gradient(ellipse 84% 80% at 50% 48%, rgba(0,0,0,0) 46%, rgba(8,4,2,0.52) 84%, rgba(3,2,1,0.86) 100%)',
+            'radial-gradient(ellipse 84% 80% at 50% 48%, rgba(0,0,0,0) 48%, rgba(0,0,0,0.45) 84%, rgba(0,0,0,0.82) 100%)',
         }}
       />
 

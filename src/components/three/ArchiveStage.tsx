@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import type { ShelfViewMode, TextZoomZone, VhsEntry } from '../../types/vhs';
 import { setRendererAnisotropy } from '../../utils/textureCache';
 import { StudioLighting } from './StudioLighting';
-import { WalnutAlcove, type AlcoveSceneMode } from './WalnutAlcove';
+import type { AlcoveSceneMode } from './WalnutAlcove';
 import { VcrModel } from './VcrModel';
 import { CASE_D, CASE_H, CASE_W, VhsCaseModel } from './VhsCaseModel';
 
@@ -447,12 +447,9 @@ const InnerStage: React.FC<InnerStageProps> = ({
 
   return (
     <>
-      <color attach="background" args={['#090604']} />
-      <fog attach="fog" args={['#090604', 7.2, 16.5]} />
+      <color attach="background" args={['#000000']} />
 
       <StudioLighting mode={sceneMode} vcrPlaying={vcrPhase === 'playing'} />
-
-      <WalnutAlcove mode={sceneMode} entries={entries} wearLevel={wearLevel} />
 
       <group ref={bgGroupRef} visible={!focusedEntry || vcrPhase === 'idle'}>
         {entries.map((entry, idx) => (
@@ -611,7 +608,7 @@ export const ArchiveStage: React.FC<ArchiveStageProps> = (props) => {
   return (
     <div
       ref={containerRef}
-      className="relative h-full w-full touch-none bg-[#090604]"
+      className="relative h-full w-full touch-none bg-[#000000]"
       onWheel={handleWheel}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
