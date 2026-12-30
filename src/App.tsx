@@ -23,13 +23,10 @@ import { Header } from './components/ui/Header';
 import { WaveCallout } from './components/ui/WaveCallout';
 import { BrowseBottomHud } from './components/ui/BrowseBottomHud';
 import { FocusOverlay } from './components/ui/FocusOverlay';
-import { CrtOverlay } from './components/ui/CrtOverlay';
 import { AddEditModal } from './components/ui/AddEditModal';
 import { SettingsModal } from './components/ui/SettingsModal';
 import { LibraryDrawer } from './components/ui/LibraryDrawer';
 import { ArchiveStage, type VcrPhase } from './components/three/ArchiveStage';
-
-const CRT_STORAGE_KEY = 'vhs_archive_crt_enabled';
 
 interface ToastState {
   message: string;
@@ -50,28 +47,6 @@ const ArchiveApp: React.FC = () => {
   const [infoOpen, setInfoOpen] = useState(false);
   const [vcrPhase, setVcrPhase] = useState<VcrPhase>('idle');
   const vcrTimersRef = useRef<number[]>([]);
-
-  // Global Retro CRT overlay persisted in localStorage
-  const [crtEnabled, setCrtEnabled] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem(CRT_STORAGE_KEY);
-      return saved === null ? false : saved === 'true';
-    } catch {
-      return false;
-    }
-  });
-
-  const handleToggleCrt = useCallback(() => {
-    setCrtEnabled((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem(CRT_STORAGE_KEY, String(next));
-      } catch {
-        // Ignore storage restrictions
-      }
-      return next;
-    });
-  }, []);
 
   // Modals
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -540,8 +515,6 @@ const ArchiveApp: React.FC = () => {
             {toast.message}
           </div>
         )}
-
-        <CrtOverlay enabled={crtEnabled} onToggle={handleToggleCrt} />
       </div>
     </ErrorBoundary>
   );

@@ -451,7 +451,7 @@ const InnerStage: React.FC<InnerStageProps> = ({
 
       <StudioLighting mode={sceneMode} vcrPlaying={vcrPhase === 'playing'} />
 
-      <group ref={bgGroupRef} visible={!focusedEntry || vcrPhase === 'idle'}>
+      <group ref={bgGroupRef} visible={!focusedEntry}>
         {entries.map((entry, idx) => (
           <RowItem
             key={entry.id}

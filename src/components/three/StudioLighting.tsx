@@ -1,59 +1,11 @@
-import React, { useMemo, useRef } from 'react';
-import { useFrame } from '@react-three/fiber';
+import React from 'react';
 import { ContactShadows, Environment, Lightformer } from '@react-three/drei';
-import * as THREE from 'three';
 import type { AlcoveSceneMode } from './WalnutAlcove';
 
 interface StudioLightingProps {
   mode: AlcoveSceneMode;
   vcrPlaying?: boolean;
 }
-
-/**
- * Tiny floating warm dust motes catching tungsten shelf light (zero addons, single draw call).
- */
-const DustParticles: React.FC<{ count?: number }> = ({ count = 88 }) => {
-  const pointsRef = useRef<THREE.Points>(null);
-
-  const geometry = useMemo(() => {
-    const positions = new Float32Array(count * 3);
-    for (let i = 0; i < count; i++) {
-      // Deterministic lightweight distribution across upper-right & mid shelf volume
-      const s1 = Math.sin(i * 12.9898) * 43758.5453;
-      const s2 = Math.sin(i * 78.233) * 43758.5453;
-      const s3 = Math.sin(i * 39.425) * 43758.5453;
-      const rx = s1 - Math.floor(s1);
-      const ry = s2 - Math.floor(s2);
-      const rz = s3 - Math.floor(s3);
-      positions[i * 3] = (rx - 0.35) * 8.2;
-      positions[i * 3 + 1] = (ry - 0.38) * 3.8;
-      positions[i * 3 + 2] = -2.2 + rz * 3.6;
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    return geo;
-  }, [count]);
-
-  useFrame(({ clock }) => {
-    if (!pointsRef.current) return;
-    const t = clock.getElapsedTime();
-    pointsRef.current.position.y = Math.sin(t * 0.24) * 0.08;
-    pointsRef.current.position.x = Math.cos(t * 0.16) * 0.06;
-  });
-
-  return (
-    <points ref={pointsRef} geometry={geometry}>
-      <pointsMaterial
-        color="#ffe2b5"
-        size={0.022}
-        transparent
-        opacity={0.28}
-        depthWrite={false}
-        sizeAttenuation
-      />
-    </points>
-  );
-};
 
 /**
  * Photorealistic warm tungsten retro lighting rig with ZERO post-processing addons:
@@ -129,7 +81,6 @@ export const StudioLighting: React.FC<StudioLightingProps> = ({
             decay={2}
             color="#ffd199"
           />
-          <DustParticles count={92} />
         </>
       )}
 
@@ -217,7 +168,6 @@ export const StudioLighting: React.FC<StudioLightingProps> = ({
             frames={1}
             color="#0b0502"
           />
-          <DustParticles count={54} />
         </>
       )}
 
