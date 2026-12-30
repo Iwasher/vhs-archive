@@ -91,15 +91,15 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
   const hintText =
     vcrPhase !== 'idle'
       ? vcrPhase === 'playing'
-        ? 'Now playing in Hi-Fi VCR · Click Eject to return'
-        : 'Loading cassette into VCR deck…'
+        ? 'Now playing on Sharp VC-779E · Click Eject to return'
+        : 'Loading cassette into Sharp VC-779E…'
       : zoomZone
         ? 'Click text or empty space to zoom out · Esc to return'
         : focusStep === 0
           ? 'Click top flap to open · Click text to zoom · Drag to rotate centered'
           : focusStep === 1
-            ? 'Click tape to slide out top · Right-click to close'
-            : 'Click cassette to re-insert · Click label to zoom · Right-click to step back';
+            ? 'Click tape to unbox & focus cassette · Right-click to close'
+            : 'Click cassette to put back in sleeve · Click label to zoom · Right-click to step back';
 
   const appDesc = entry.appDescription?.trim() || entry.description;
   const isVcrActive = vcrPhase !== 'idle';

@@ -26,6 +26,7 @@ const vhsApi = {
     ipcRenderer.invoke('library:import'),
   openUserDataFolder: (): Promise<void> => ipcRenderer.invoke('shell:openUserData'),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('shell:openExternal', url),
+  quitApp: (): Promise<void> => ipcRenderer.invoke('app:quit'),
 };
 
 contextBridge.exposeInMainWorld('vhsApi', vhsApi);

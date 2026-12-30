@@ -143,6 +143,7 @@ export interface VhsElectronApi {
   importLibrary: () => Promise<ExportImportResult>;
   openUserDataFolder: () => Promise<void>;
   openExternal: (url: string) => Promise<void>;
+  quitApp: () => Promise<void>;
 }
 
 declare global {

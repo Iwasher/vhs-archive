@@ -191,3 +191,15 @@ export async function openUserDataFolder(): Promise<void> {
     await window.vhsApi.openUserDataFolder();
   }
 }
+
+export async function quitApp(): Promise<void> {
+  if (window.vhsApi?.quitApp) {
+    await window.vhsApi.quitApp();
+    return;
+  }
+  try {
+    window.close();
+  } catch {
+    // Ignore in sandboxed browser tabs
+  }
+}

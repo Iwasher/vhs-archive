@@ -184,6 +184,13 @@ function registerIpcHandlers(): void {
       // Ignore invalid URLs
     }
   });
+
+  ipcMain.handle('app:quit', () => {
+    // Allow brief IPC flush before shutting down Electron cleanly
+    setTimeout(() => {
+      app.quit();
+    }, 60);
+  });
 }
 
 function createWindow(): void {

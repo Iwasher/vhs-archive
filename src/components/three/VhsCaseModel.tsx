@@ -232,58 +232,70 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
       }
     }
 
-    // 4. Case shell shifts gently back & aside during VCR play so VCR deck owns center stage!
+    // 4. Case shell slides COMPLETELY out of frame once cassette is unboxed or during VCR play!
     if (caseShellRef.current) {
-      const targetX = isVcrActive ? -1.42 : 0;
-      const targetY = isVcrActive ? 0.14 : 0;
-      const targetZ = isVcrActive ? -1.25 : 0;
-      const targetRotY = isVcrActive ? 0.34 : 0;
+      const boxExited = tapeExtract > 0.5 || isVcrActive;
+      const targetX = boxExited ? -6.6 : 0;
+      const targetY = boxExited ? -0.45 : 0;
+      const targetZ = boxExited ? -1.4 : 0;
+      const targetRotY = boxExited ? 0.42 : 0;
+      const targetRotZ = boxExited ? 0.22 : 0;
       if (useGsap) {
         gsap.to(caseShellRef.current.position, {
           x: targetX,
           y: targetY,
           z: targetZ,
-          duration: 0.68,
-          ease: 'power3.inOut',
+          duration: boxExited ? 0.72 : 0.64,
+          ease: boxExited ? 'power3.in' : 'power3.out',
           overwrite: 'auto',
+          onComplete: () => {
+            if (caseShellRef.current) {
+              caseShellRef.current.visible = !boxExited;
+            }
+          },
         });
+        if (!boxExited) {
+          caseShellRef.current.visible = true;
+        }
         gsap.to(caseShellRef.current.rotation, {
           y: targetRotY,
+          z: targetRotZ,
           duration: 0.68,
           ease: 'power3.inOut',
           overwrite: 'auto',
         });
       } else {
+        caseShellRef.current.visible = !boxExited;
         caseShellRef.current.position.set(targetX, targetY, targetZ);
-        caseShellRef.current.rotation.set(0, targetRotY, 0);
+        caseShellRef.current.rotation.set(0, targetRotY, targetRotZ);
       }
     }
 
-    // 5. Cassette: slides straight UP out the TOP of the box (+Y), OR runs VCR insert sequence!
+    // 5. Cassette: slides straight UP out the TOP of the box, centers bare at [0,0,0], or loads into Sharp VC-779E!
     if (cassetteRef.current) {
       if (vcrPhase === 'eject') {
         gsap.to(cassetteRef.current.position, {
-          x: -1.42,
-          y: 2.02,
-          z: -1.0,
-          duration: 0.62,
+          x: -0.74,
+          y: 1.55,
+          z: 0.65,
+          duration: 0.58,
           ease: 'power3.out',
           overwrite: 'auto',
         });
         gsap.to(cassetteRef.current.rotation, {
           x: 0,
-          y: 0.2,
+          y: 0,
           z: 0,
-          duration: 0.5,
+          duration: 0.48,
           overwrite: 'auto',
         });
       } else if (vcrPhase === 'align') {
-        // Flip cassette flat horizontally directly in front of the VCR slot door!
+        // Flip cassette flat horizontally right in front of Sharp VC-779E tinted door ([-0.74, -0.59, 0.805])
         gsap.to(cassetteRef.current.position, {
-          x: -0.68,
-          y: -0.84,
-          z: 1.85,
-          duration: 0.68,
+          x: -0.74,
+          y: -0.59,
+          z: 1.92,
+          duration: 0.65,
           ease: 'power3.inOut',
           overwrite: 'auto',
         });
@@ -291,16 +303,16 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
           x: -Math.PI / 2,
           y: 0,
           z: 0,
-          duration: 0.68,
+          duration: 0.65,
           ease: 'power3.inOut',
           overwrite: 'auto',
         });
       } else if (vcrPhase === 'insert' || vcrPhase === 'playing') {
-        // Push cassette cleanly INSIDE the VCR deck slot & seat down!
+        // Slide cleanly inside the Sharp VC-779E loading cavity!
         gsap.to(cassetteRef.current.position, {
-          x: -0.68,
-          y: -0.88,
-          z: -0.12,
+          x: -0.74,
+          y: -0.60,
+          z: -0.04,
           duration: 0.72,
           ease: 'power2.inOut',
           overwrite: 'auto',
@@ -313,20 +325,26 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
           overwrite: 'auto',
         });
       } else if (tapeExtract > 0.01) {
-        // Straight UP out of the top opening of the VHS box (+Y)!
-        gsap.to(cassetteRef.current.position, {
+        // Unboxed: pull straight UP briefly while box slides away, settling bare tape dead-center at [0,0,0]!
+        const tl = gsap.timeline({ overwrite: 'auto' });
+        tl.to(cassetteRef.current.position, {
           x: 0,
-          y: 1.98 * tapeExtract,
-          z: 0.06 * tapeExtract,
-          duration: 0.74,
-          ease: 'power3.out',
-          overwrite: 'auto',
-        });
-        gsap.to(cassetteRef.current.rotation, {
-          x: 0.04 * tapeExtract,
+          y: 0.88,
+          z: 0.25,
+          duration: 0.34,
+          ease: 'power2.out',
+        }).to(cassetteRef.current.position, {
+          x: 0,
           y: 0,
           z: 0,
-          duration: 0.65,
+          duration: 0.52,
+          ease: 'power3.inOut',
+        });
+        gsap.to(cassetteRef.current.rotation, {
+          x: 0,
+          y: 0,
+          z: 0,
+          duration: 0.6,
           ease: 'power3.out',
           overwrite: 'auto',
         });
@@ -365,23 +383,26 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
   const halfH = CASE_H / 2;
   const halfD = CASE_D / 2;
 
+  const isBoxInteractive = interactiveFocus && tapeExtract < 0.5 && vcrPhase === 'idle';
+
   const zoneHandlers = (zone: TextZoomZone) => ({
     onClick: (e: { stopPropagation: () => void }) => {
-      if (!interactiveFocus || !onTextZoneClick) return;
+      if (!isBoxInteractive || !onTextZoneClick) return;
       e.stopPropagation();
       onTextZoneClick(zone);
     },
     onPointerOver: (e: { stopPropagation: () => void }) => {
-      if (!interactiveFocus || !onTextZoneClick) return;
+      if (!isBoxInteractive || !onTextZoneClick) return;
       e.stopPropagation();
       document.body.style.cursor = 'zoom-in';
     },
     onPointerOut: () => {
-      if (interactiveFocus) document.body.style.cursor = 'default';
+      if (isBoxInteractive) document.body.style.cursor = 'default';
     },
   });
 
   const handleShellClick = (e: { stopPropagation: () => void }) => {
+    if (tapeExtract >= 0.5 || vcrPhase !== 'idle') return;
     if (interactiveFocus && onCaseClick) {
       e.stopPropagation();
       onCaseClick();

@@ -12,6 +12,7 @@ import {
   importLibrary,
   loadDatabase,
   openLocalPath,
+  quitApp,
   saveDatabase,
   showInFolder,
 } from './utils/storageBridge';
@@ -22,10 +23,13 @@ import { Header } from './components/ui/Header';
 import { WaveCallout } from './components/ui/WaveCallout';
 import { BrowseBottomHud } from './components/ui/BrowseBottomHud';
 import { FocusOverlay } from './components/ui/FocusOverlay';
+import { CrtOverlay } from './components/ui/CrtOverlay';
 import { AddEditModal } from './components/ui/AddEditModal';
 import { SettingsModal } from './components/ui/SettingsModal';
 import { LibraryDrawer } from './components/ui/LibraryDrawer';
 import { ArchiveStage, type VcrPhase } from './components/three/ArchiveStage';
+
+const CRT_STORAGE_KEY = 'vhs_archive_crt_enabled';
 
 interface ToastState {
   message: string;
@@ -46,6 +50,28 @@ const ArchiveApp: React.FC = () => {
   const [infoOpen, setInfoOpen] = useState(false);
   const [vcrPhase, setVcrPhase] = useState<VcrPhase>('idle');
   const vcrTimersRef = useRef<number[]>([]);
+
+  // Global Retro CRT overlay persisted in localStorage
+  const [crtEnabled, setCrtEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(CRT_STORAGE_KEY);
+      return saved === null ? false : saved === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const handleToggleCrt = useCallback(() => {
+    setCrtEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(CRT_STORAGE_KEY, String(next));
+      } catch {
+        // Ignore storage restrictions
+      }
+      return next;
+    });
+  }, []);
 
   // Modals
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -155,11 +181,19 @@ const ArchiveApp: React.FC = () => {
       setVcrPhase('playing');
       if (focusedEntry.localPath) {
         void openLocalPath(focusedEntry.localPath).then((res) => {
-          if (!res.ok) notify(res.error || 'Could not launch linked file', 'error');
-          else notify(`Playing ${focusedEntry.title}`);
+          if (!res.ok) {
+            notify(res.error || 'Could not launch linked file', 'error');
+          } else {
+            notify(`Playing ${focusedEntry.title} — closing launcher…`);
+            // Minimal delay guarantees OS shell handoff completes cleanly before app exits
+            const tQuit = window.setTimeout(() => {
+              void quitApp();
+            }, 480);
+            vcrTimersRef.current.push(tQuit);
+          }
         });
       } else {
-        notify(`Loaded "${focusedEntry.title}" into VCR`);
+        notify(`Loaded "${focusedEntry.title}" into VCR (link a local file to launch & auto-close)`);
       }
     }, 2160);
 
@@ -371,6 +405,7 @@ const ArchiveApp: React.FC = () => {
             onTextZoneClick={handleTextZoneClick}
             onEmptyClick={handleEmptyClick}
             onRightClickStepBack={handleStepBack}
+            onEjectVcr={handleEjectVcr}
           />
         ) : hydrated ? (
           <div className="flex h-full flex-col items-center justify-center gap-4 text-center">
@@ -505,6 +540,8 @@ const ArchiveApp: React.FC = () => {
             {toast.message}
           </div>
         )}
+
+        <CrtOverlay enabled={crtEnabled} onToggle={handleToggleCrt} />
       </div>
     </ErrorBoundary>
   );
