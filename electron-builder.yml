@@ -1,0 +1,31 @@
+appId: com.vhsarchive.desktop
+productName: VHS Archive
+copyright: Copyright © 2026 VHS Archive Studio
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+asar: true
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  artifactName: "${productName}-${version}-${arch}-${target}.${ext}"
+  signAndEditExecutable: true
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: VHS Archive
+  uninstallDisplayName: VHS Archive
+portable:
+  artifactName: "${productName}-${version}-Portable-${arch}.${ext}"

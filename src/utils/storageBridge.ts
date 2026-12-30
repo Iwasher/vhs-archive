@@ -1,0 +1,193 @@
+import { createInitialDatabase } from '../data/sampleLibrary';
+import type {
+  AppInfo,
+  ArchiveDatabase,
+  ExportImportResult,
+  SaveAssetResult,
+} from '../types/vhs';
+
+const LOCAL_STORAGE_KEY = 'vhs_archive_db_v1';
+
+export const isElectronEnv = (): boolean => Boolean(window.vhsApi?.isElectron);
+
+export async function getAppInfo(): Promise<AppInfo> {
+  if (window.vhsApi) {
+    return window.vhsApi.getAppInfo();
+  }
+  return {
+    version: '1.0.0',
+    platform: 'browser-preview',
+    userDataPath: 'IndexedDB / localStorage (browser preview)',
+    assetsPath: 'inline data URLs (browser preview)',
+    databasePath: LOCAL_STORAGE_KEY,
+    isElectron: false,
+  };
+}
+
+export async function loadDatabase(): Promise<ArchiveDatabase> {
+  if (window.vhsApi) {
+    const loaded = await window.vhsApi.loadDatabase();
+    if (loaded && Array.isArray(loaded.entries) && loaded.entries.length >= 0) {
+      return loaded;
+    }
+    const seeded = createInitialDatabase();
+    await window.vhsApi.saveDatabase(seeded);
+    return seeded;
+  }
+
+  try {
+    const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as ArchiveDatabase;
+      if (parsed && Array.isArray(parsed.entries)) {
+        return parsed;
+      }
+    }
+  } catch {
+    // Fall back to sample seed
+  }
+  const seeded = createInitialDatabase();
+  try {
+    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(seeded));
+  } catch {
+    // Ignore storage quota errors
+  }
+  return seeded;
+}
+
+export async function saveDatabase(db: ArchiveDatabase): Promise<boolean> {
+  if (window.vhsApi) {
+    return window.vhsApi.saveDatabase(db);
+  }
+  try {
+    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(db));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error || new Error('Failed to read file'));
+    reader.readAsDataURL(file);
+  });
+}
+
+export async function saveImageFile(file: File): Promise<SaveAssetResult> {
+  const dataUrl = await fileToDataUrl(file);
+  if (window.vhsApi) {
+    return window.vhsApi.saveAsset(dataUrl, file.name);
+  }
+  return {
+    filename: file.name,
+    url: dataUrl,
+  };
+}
+
+export async function pickImageAsset(): Promise<SaveAssetResult | null> {
+  if (window.vhsApi) {
+    return window.vhsApi.pickImageAsset();
+  }
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/png,image/jpeg,image/webp,image/svg+xml,image/gif';
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      if (!file) {
+        resolve(null);
+        return;
+      }
+      const res = await saveImageFile(file);
+      resolve(res);
+    };
+    input.oncancel = () => resolve(null);
+    input.click();
+  });
+}
+
+export async function pickLocalPath(mode: 'file' | 'folder'): Promise<string | null> {
+  if (window.vhsApi) {
+    return window.vhsApi.pickLocalPath(mode);
+  }
+  return null;
+}
+
+export async function openLocalPath(
+  targetPath: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (window.vhsApi) {
+    return window.vhsApi.openLocalPath(targetPath);
+  }
+  return {
+    ok: false,
+    error: 'Native file launching requires the packaged Electron desktop app.',
+  };
+}
+
+export async function showInFolder(
+  targetPath: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (window.vhsApi) {
+    return window.vhsApi.showInFolder(targetPath);
+  }
+  return {
+    ok: false,
+    error: 'Explorer integration requires the packaged Electron desktop app.',
+  };
+}
+
+export async function exportLibrary(currentDb: ArchiveDatabase): Promise<ExportImportResult> {
+  if (window.vhsApi) {
+    return window.vhsApi.exportLibrary();
+  }
+  const blob = new Blob([JSON.stringify(currentDb, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `vhs-archive-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+  return { ok: true, path: a.download, count: currentDb.entries.length };
+}
+
+export async function importLibrary(): Promise<ExportImportResult> {
+  if (window.vhsApi) {
+    return window.vhsApi.importLibrary();
+  }
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.json,application/json';
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      if (!file) {
+        resolve({ ok: false, canceled: true });
+        return;
+      }
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text) as ArchiveDatabase;
+        if (!parsed || !Array.isArray(parsed.entries)) {
+          resolve({ ok: false, error: 'Invalid archive JSON file.' });
+          return;
+        }
+        await saveDatabase(parsed);
+        resolve({ ok: true, path: file.name, count: parsed.entries.length, database: parsed });
+      } catch (err) {
+        resolve({ ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
+    };
+    input.oncancel = () => resolve({ ok: false, canceled: true });
+    input.click();
+  });
+}
+
+export async function openUserDataFolder(): Promise<void> {
+  if (window.vhsApi) {
+    await window.vhsApi.openUserDataFolder();
+  }
+}

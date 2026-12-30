@@ -1,0 +1,248 @@
+import path from 'path';
+import fs from 'fs';
+import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from 'electron';
+import { ASSET_PROTOCOL, LocalStorageManager } from './storage';
+import type { ArchiveDatabase } from './types';
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: ASSET_PROTOCOL,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      bypassCSP: false,
+      stream: true,
+    },
+  },
+]);
+
+let mainWindow: BrowserWindow | null = null;
+let storage: LocalStorageManager;
+
+const MIME_BY_EXT: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.gif': 'image/gif',
+};
+
+function registerAssetProtocol(): void {
+  protocol.handle(ASSET_PROTOCOL, (request) => {
+    try {
+      const parsed = new URL(request.url);
+      const filename = decodeURIComponent(parsed.pathname.replace(/^\/+/, ''));
+      const fullPath = storage.resolveAssetPath(filename);
+      if (!fs.existsSync(fullPath)) {
+        return new Response('Asset not found', { status: 404 });
+      }
+      const ext = path.extname(fullPath).toLowerCase();
+      const data = fs.readFileSync(fullPath);
+      return new Response(data, {
+        status: 200,
+        headers: {
+          'Content-Type': MIME_BY_EXT[ext] || 'application/octet-stream',
+          'Access-Control-Allow-Origin': '*',
+          'Cache-Control': 'public, max-age=31536000, immutable',
+        },
+      });
+    } catch (err) {
+      console.error('[Protocol] Error serving asset:', err);
+      return new Response('Forbidden', { status: 403 });
+    }
+  });
+}
+
+function registerIpcHandlers(): void {
+  ipcMain.handle('app:getInfo', () => ({
+    version: app.getVersion(),
+    platform: process.platform,
+    userDataPath: storage.userDataPath,
+    assetsPath: storage.assetsPath,
+    databasePath: storage.databasePath,
+    isElectron: true,
+  }));
+
+  ipcMain.handle('db:load', () => storage.loadDatabase());
+
+  ipcMain.handle('db:save', (_event, db: ArchiveDatabase) => storage.saveDatabase(db));
+
+  ipcMain.handle(
+    'asset:save',
+    (_event, payload: { dataUrl: string; originalName?: string }) => {
+      return storage.saveAssetFromDataUrl(payload.dataUrl, payload.originalName);
+    }
+  );
+
+  ipcMain.handle('asset:delete', (_event, url: string) => storage.deleteAssetByUrl(url));
+
+  ipcMain.handle('dialog:pickImage', async () => {
+    if (!mainWindow) return null;
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Select Cover or Label Artwork',
+      properties: ['openFile'],
+      filters: [
+        {
+          name: 'Images',
+          extensions: ['png', 'jpg', 'jpeg', 'webp', 'svg', 'gif'],
+        },
+      ],
+    });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    return storage.saveAssetFromFilePath(result.filePaths[0]);
+  });
+
+  ipcMain.handle('dialog:pickPath', async (_event, mode: 'file' | 'folder') => {
+    if (!mainWindow) return null;
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: mode === 'folder' ? 'Select Folder to Link' : 'Select Local File to Link',
+      properties: mode === 'folder' ? ['openDirectory'] : ['openFile'],
+    });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    return result.filePaths[0];
+  });
+
+  ipcMain.handle('shell:openPath', async (_event, targetPath: string) => {
+    if (!targetPath || typeof targetPath !== 'string') {
+      return { ok: false, error: 'No local path is linked to this tape.' };
+    }
+    if (!fs.existsSync(targetPath)) {
+      return { ok: false, error: `File or folder not found:\n${targetPath}` };
+    }
+    const errMessage = await shell.openPath(targetPath);
+    if (errMessage) {
+      return { ok: false, error: errMessage };
+    }
+    return { ok: true };
+  });
+
+  ipcMain.handle('shell:showInFolder', (_event, targetPath: string) => {
+    if (!targetPath || typeof targetPath !== 'string') {
+      return { ok: false, error: 'No local path is linked to this tape.' };
+    }
+    if (!fs.existsSync(targetPath)) {
+      return { ok: false, error: `Path does not exist:\n${targetPath}` };
+    }
+    shell.showItemInFolder(targetPath);
+    return { ok: true };
+  });
+
+  ipcMain.handle('library:export', async () => {
+    if (!mainWindow) return { ok: false, error: 'Window unavailable' };
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose Folder for VHS Archive Backup',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (result.canceled || result.filePaths.length === 0) {
+      return { ok: false, canceled: true };
+    }
+    try {
+      const exported = storage.exportLibraryToDirectory(result.filePaths[0]);
+      return { ok: true, path: exported.path, count: exported.count };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  ipcMain.handle('library:import', async () => {
+    if (!mainWindow) return { ok: false, error: 'Window unavailable' };
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Select VHS Archive Backup Folder (containing database.json)',
+      properties: ['openDirectory'],
+    });
+    if (result.canceled || result.filePaths.length === 0) {
+      return { ok: false, canceled: true };
+    }
+    try {
+      const database = storage.importLibraryFromDirectory(result.filePaths[0]);
+      return {
+        ok: true,
+        path: result.filePaths[0],
+        count: database.entries.length,
+        database,
+      };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  ipcMain.handle('shell:openUserData', async () => {
+    storage.ensureDirectories();
+    await shell.openPath(storage.userDataPath);
+  });
+
+  ipcMain.handle('shell:openExternal', async (_event, url: string) => {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        await shell.openExternal(url);
+      }
+    } catch {
+      // Ignore invalid URLs
+    }
+  });
+}
+
+function createWindow(): void {
+  mainWindow = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 1024,
+    minHeight: 680,
+    backgroundColor: '#121212',
+    autoHideMenuBar: true,
+    show: false,
+    title: 'VHS Archive',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+    },
+  });
+
+  mainWindow.once('ready-to-show', () => {
+    mainWindow?.show();
+  });
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      void shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
+
+  const devServerUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devServerUrl) {
+    void mainWindow.loadURL(devServerUrl);
+  } else {
+    void mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
+  }
+}
+
+app.whenReady().then(() => {
+  storage = new LocalStorageManager();
+  registerAssetProtocol();
+  registerIpcHandlers();
+  createWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow();
+    }
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+});
