@@ -2,7 +2,10 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Check,
+  Copy,
   Download,
+  FileArchive,
   FolderOpen,
   Plus,
   RotateCcw,
@@ -16,6 +19,7 @@ import {
   openUserDataFolder,
   pickImageAsset,
 } from '../../utils/storageBridge';
+import { AI_PROMPT_SNIPPET, downloadTemplateZipPack } from '../../utils/zipPack';
 
 interface SettingsModalProps {
   open: boolean;
@@ -24,6 +28,7 @@ interface SettingsModalProps {
   onSave: (settings: ArchiveSettings) => void;
   onExport: () => Promise<void>;
   onImport: () => Promise<void>;
+  onImportZip: (file: File) => Promise<void>;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -33,19 +38,43 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSave,
   onExport,
   onImport,
+  onImportZip,
 }) => {
   const [draft, setDraft] = useState<ArchiveSettings>(settings);
   const [newCategory, setNewCategory] = useState('');
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
 
   useEffect(() => {
     if (open) {
       setDraft({ ...settings, categories: [...settings.categories] });
       void getAppInfo().then(setAppInfo);
+      setCopiedPrompt(false);
     }
   }, [open, settings]);
 
   if (!open) return null;
+
+  const handleUploadZip = () => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.zip,application/zip';
+    input.onchange = () => {
+      const f = input.files?.[0];
+      if (f) void onImportZip(f);
+    };
+    input.click();
+  };
+
+  const handleCopyPrompt = async () => {
+    try {
+      await navigator.clipboard.writeText(AI_PROMPT_SNIPPET);
+      setCopiedPrompt(true);
+      window.setTimeout(() => setCopiedPrompt(false), 2400);
+    } catch {
+      // Fallback ignored
+    }
+  };
 
   const handleUploadLogo = async () => {
     const res = await pickImageAsset();
@@ -83,12 +112,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/78 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col border border-[#f0ede6]/25 bg-[#161616] text-[#f0ede6] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-[#f0ede6]/15 px-6 py-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm">
+      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col border border-white/20 bg-[#050505] text-white shadow-2xl">
+        <div className="flex items-center justify-between border-b border-white/12 px-6 py-4">
           <div>
-            <p className="font-mono text-[9px] uppercase tracking-[0.22em] text-[#c9382a]">
-              Global Branding & Storage
+            <p className="font-mono text-[9px] uppercase tracking-[0.22em] text-white/45">
+              Global Branding, Zip Packs & Storage
             </p>
             <h2 className="mt-0.5 font-display text-2xl font-medium">Archive Settings</h2>
           </div>
@@ -96,20 +125,68 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close settings"
-            className="p-1.5 text-[#9b968c] hover:text-[#f0ede6]"
+            className="p-1.5 text-white/45 hover:text-white"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
         <div className="flex-1 space-y-6 overflow-y-auto px-6 py-5">
+          {/* AI Zip Pack Upload Section */}
+          <section className="border border-white/15 bg-black p-4">
+            <h3 className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.2em] text-white">
+              Import VHS Pack (.zip) — AI-Friendly Format
+            </h3>
+            <p className="mb-3 text-[11px] leading-relaxed text-white/50">
+              Upload a <code className="text-white/80">.zip</code> containing{' '}
+              <code className="text-white/80">manifest.json</code>, cover/cassette art, transparent
+              title logo decal, photo album stills, summary, IMDb score, and links.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                id="btn-import-zip"
+                type="button"
+                onClick={handleUploadZip}
+                className="gallery-btn gallery-btn-active flex items-center gap-1.5"
+              >
+                <FileArchive className="h-3.5 w-3.5" />
+                Upload VHS Pack (.zip)
+              </button>
+              <button
+                type="button"
+                onClick={() => void downloadTemplateZipPack()}
+                className="gallery-btn flex items-center gap-1.5"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download Template (.zip)
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCopyPrompt()}
+                className="gallery-btn flex items-center gap-1.5"
+              >
+                {copiedPrompt ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-[#56ffa8]" />
+                    Copied Schema Prompt
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    Copy AI Prompt / Schema
+                  </>
+                )}
+              </button>
+            </div>
+          </section>
+
           {/* Header Logo & Branding */}
           <section>
-            <h3 className="mb-3 font-mono text-[10px] uppercase tracking-[0.2em] text-[#f0ede6]/80">
+            <h3 className="mb-3 font-mono text-[10px] uppercase tracking-[0.2em] text-white/80">
               Branding & Header Typography
             </h3>
-            <div className="mb-3 flex items-center gap-4 border border-[#f0ede6]/15 bg-[#121212] p-3">
-              <div className="flex h-12 w-36 shrink-0 items-center justify-center border border-[#f0ede6]/15 bg-[#0c0c0c] px-2">
+            <div className="mb-3 flex items-center gap-4 border border-white/15 bg-black p-3">
+              <div className="flex h-12 w-36 shrink-0 items-center justify-center border border-white/12 bg-[#050505] px-2">
                 {draft.brandLogoUrl ? (
                   <img
                     src={draft.brandLogoUrl}
@@ -117,8 +194,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="max-h-10 max-w-full object-contain"
                   />
                 ) : (
-                  <span className="font-display text-lg tracking-wider text-[#c9382a]">
-                    {draft.brandAccent || draft.brandTitle}
+                  <span className="font-display text-lg tracking-wider text-white/85">
+                    {draft.brandTitle}
                   </span>
                 )}
               </div>
@@ -146,7 +223,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.16em] text-[#9b968c]">
+                <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.16em] text-white/45">
                   Brand Title
                 </label>
                 <input
@@ -156,17 +233,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 />
               </div>
               <div>
-                <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.16em] text-[#9b968c]">
-                  Red Accent Mark
-                </label>
-                <input
-                  className="gallery-input"
-                  value={draft.brandAccent}
-                  onChange={(e) => setDraft({ ...draft, brandAccent: e.target.value })}
-                />
-              </div>
-              <div>
-                <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.16em] text-[#9b968c]">
+                <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.16em] text-white/45">
                   Right Header Subtitle
                 </label>
                 <input
@@ -175,42 +242,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onChange={(e) => setDraft({ ...draft, headerRightText: e.target.value })}
                 />
               </div>
-              <div>
-                <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.16em] text-[#9b968c]">
-                  Logo Sub-Label
-                </label>
-                <input
-                  className="gallery-input"
-                  value={draft.brandSubtitle}
-                  onChange={(e) => setDraft({ ...draft, brandSubtitle: e.target.value })}
-                />
-              </div>
-              <div>
-                <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.16em] text-[#9b968c]">
-                  Footer Left Text
-                </label>
-                <input
-                  className="gallery-input"
-                  value={draft.footerLeftText}
-                  onChange={(e) => setDraft({ ...draft, footerLeftText: e.target.value })}
-                />
-              </div>
-              <div>
-                <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.16em] text-[#9b968c]">
-                  Footer Right Text
-                </label>
-                <input
-                  className="gallery-input"
-                  value={draft.footerRightText}
-                  onChange={(e) => setDraft({ ...draft, footerRightText: e.target.value })}
-                />
-              </div>
             </div>
           </section>
 
           {/* Filter Categories */}
-          <section className="border-t border-[#f0ede6]/15 pt-5">
-            <h3 className="mb-3 font-mono text-[10px] uppercase tracking-[0.2em] text-[#f0ede6]/80">
+          <section className="border-t border-white/12 pt-5">
+            <h3 className="mb-3 font-mono text-[10px] uppercase tracking-[0.2em] text-white/80">
               Filter Categories (Reorder or Rename)
             </h3>
             <div className="space-y-2">
@@ -275,35 +312,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </section>
 
           {/* 3D Display Controls */}
-          <section className="border-t border-[#f0ede6]/15 pt-5">
-            <h3 className="mb-3 font-mono text-[10px] uppercase tracking-[0.2em] text-[#f0ede6]/80">
+          <section className="border-t border-white/12 pt-5">
+            <h3 className="mb-3 font-mono text-[10px] uppercase tracking-[0.2em] text-white/80">
               3D Shelf & Texture Aging
             </h3>
             <div className="space-y-3">
-              <label className="flex cursor-pointer items-center justify-between text-xs text-[#f0ede6]/85">
+              <label className="flex cursor-pointer items-center justify-between text-xs text-white/85">
                 <span>Subtle mouse perspective parallax</span>
                 <input
                   type="checkbox"
                   checked={draft.enableParallax}
                   onChange={(e) => setDraft({ ...draft, enableParallax: e.target.checked })}
-                  className="accent-[#c9382a]"
-                />
-              </label>
-              <label className="flex cursor-pointer items-center justify-between text-xs text-[#f0ede6]/85">
-                <span>Global cassette play animation on file launch</span>
-                <input
-                  type="checkbox"
-                  checked={draft.enablePlayAnimation}
-                  onChange={(e) =>
-                    setDraft({ ...draft, enablePlayAnimation: e.target.checked })
-                  }
-                  className="accent-[#c9382a]"
+                  className="accent-white"
                 />
               </label>
               <div>
-                <div className="mb-1 flex items-center justify-between text-xs text-[#f0ede6]/85">
-                  <span>Procedural cardboard edge wear</span>
-                  <span className="font-mono text-[10px] text-[#9b968c]">
+                <div className="mb-1 flex items-center justify-between text-xs text-white/85">
+                  <span>Cardboard edge wear intensity</span>
+                  <span className="font-mono text-[10px] text-white/50">
                     {Math.round(draft.wearLevel * 100)}%
                   </span>
                 </div>
@@ -316,16 +342,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onChange={(e) =>
                     setDraft({ ...draft, wearLevel: parseFloat(e.target.value) })
                   }
-                  className="w-full accent-[#c9382a]"
+                  className="w-full accent-white"
                 />
               </div>
             </div>
           </section>
 
-          {/* Backup & Local Database */}
-          <section className="border-t border-[#f0ede6]/15 pt-5">
-            <h3 className="mb-3 font-mono text-[10px] uppercase tracking-[0.2em] text-[#f0ede6]/80">
-              Backup & Local Library Storage
+          {/* Folder Backup & Local Database */}
+          <section className="border-t border-white/12 pt-5">
+            <h3 className="mb-3 font-mono text-[10px] uppercase tracking-[0.2em] text-white/80">
+              Folder Backup & Storage
             </h3>
             <div className="flex flex-wrap gap-2">
               <button
@@ -334,7 +360,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="gallery-btn flex items-center gap-1.5"
               >
                 <Download className="h-3.5 w-3.5" />
-                Export Library Backup
+                Export Library Folder
               </button>
               <button
                 type="button"
@@ -342,7 +368,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="gallery-btn flex items-center gap-1.5"
               >
                 <Upload className="h-3.5 w-3.5" />
-                Import Backup Folder
+                Import Folder Backup
               </button>
               {appInfo?.isElectron && (
                 <button
@@ -356,14 +382,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               )}
             </div>
             {appInfo && (
-              <p className="mt-3 break-all font-mono text-[10px] text-[#9b968c]">
+              <p className="mt-3 break-all font-mono text-[10px] text-white/40">
                 DB: {appInfo.databasePath}
               </p>
             )}
           </section>
         </div>
 
-        <div className="flex items-center justify-end gap-3 border-t border-[#f0ede6]/15 px-6 py-4">
+        <div className="flex items-center justify-end gap-3 border-t border-white/12 px-6 py-4">
           <button type="button" onClick={onClose} className="gallery-btn px-5 py-2">
             Cancel
           </button>
@@ -375,7 +401,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 categories: draft.categories.map((c) => c.trim()).filter(Boolean),
               });
             }}
-            className="border border-[#c9382a] bg-[#c9382a] px-6 py-2 text-[10px] font-semibold uppercase tracking-[0.2em] text-[#f5f0e6] transition-colors hover:bg-[#df4535]"
+            className="gallery-btn gallery-btn-active px-6 py-2"
           >
             Save Settings
           </button>

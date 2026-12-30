@@ -25,6 +25,16 @@ export interface VhsPalette {
   paper: string;
 }
 
+export interface VhsAlbumItem {
+  url: string;
+  caption?: string;
+}
+
+export interface VhsExtraLink {
+  label: string;
+  url: string;
+}
+
 export interface VhsEntry {
   id: string;
   title: string;
@@ -46,10 +56,14 @@ export interface VhsEntry {
   imdbScore?: string;
   /** Optional trailer video URL (YouTube/Vimeo/direct mp4) or local file path — lazy-loaded on play */
   trailerUrl?: string;
-  /** Optional transparent PNG/SVG title logo decal shown opposite the VHS in Focus Mode */
+  /** Optional transparent PNG/SVG title logo decal shown in Focus Mode */
   logoDecalUrl?: string;
   /** Short technical callout tagline shown in the floating Wave label */
   calloutNote?: string;
+  /** Gallery/album images displayed inside the clickable logo summary overlay */
+  albumImages?: VhsAlbumItem[];
+  /** Optional external links (IMDb, Letterboxd, soundtrack, wiki, etc.) */
+  extraLinks?: VhsExtraLink[];
   caseStyle: CaseStyle;
   palette: VhsPalette;
   textures: VhsTextures;

@@ -1,22 +1,31 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
   ExternalLink,
   FolderOpen,
+  Link2,
   Pencil,
   Play,
+  Square,
   Star,
   Trash2,
   X,
 } from 'lucide-react';
-import type { TextZoomZone, VhsEntry } from '../../types/vhs';
+import type { TextZoomZone, VhsAlbumItem, VhsEntry } from '../../types/vhs';
+import type { VcrPhase } from '../three/ArchiveStage';
+import { generateAlbumStillDataUrl } from '../../utils/proceduralTextures';
 
 interface FocusOverlayProps {
   entry: VhsEntry;
   focusStep: 0 | 1 | 2;
   zoomZone: TextZoomZone | null;
+  vcrPhase: VcrPhase;
   infoOpen: boolean;
   onToggleInfo: () => void;
+  onPlayVcr: () => void;
+  onEjectVcr: () => void;
   onBack: () => void;
   onLaunchFile: () => void;
   onShowInFolder: () => void;
@@ -29,20 +38,14 @@ function getTrailerEmbedInfo(
 ): { kind: 'iframe' | 'video' | 'none'; src: string } {
   const url = raw?.trim();
   if (!url) return { kind: 'none', src: '' };
-
-  // YouTube standard/short links
   const ytMatch =
-    /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{6,})/i.exec(
-      url
-    );
+    /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{6,})/i.exec(url);
   if (ytMatch) {
     return {
       kind: 'iframe',
       src: `https://www.youtube.com/embed/${ytMatch[1]}?autoplay=1&rel=0&modestbranding=1`,
     };
   }
-
-  // Vimeo links
   const vimeoMatch = /vimeo\.com\/(?:video\/)?(\d+)/i.exec(url);
   if (vimeoMatch) {
     return {
@@ -50,27 +53,21 @@ function getTrailerEmbedInfo(
       src: `https://player.vimeo.com/video/${vimeoMatch[1]}?autoplay=1`,
     };
   }
-
-  // Direct http(s) / file / vhs-asset video
   if (/^(https?:|file:|vhs-asset:|blob:|data:)/i.test(url)) {
     return { kind: 'video', src: url };
   }
-
   return { kind: 'none', src: '' };
 }
 
-/**
- * Pure OLED Focus Mode overlay with ZERO explicit 3D action buttons:
- * - Quiet top-left back glyph + whisper micro-hint for direct-click gestures
- * - Asymmetric right-side interactive Logo Decal floating in #000000 space
- * - Clicking the logo decal toggles a separate media info panel (App Description, IMDb score, lazy-loaded Trailer slot)
- */
 export const FocusOverlay: React.FC<FocusOverlayProps> = ({
   entry,
   focusStep,
   zoomZone,
+  vcrPhase,
   infoOpen,
   onToggleInfo,
+  onPlayVcr,
+  onEjectVcr,
   onBack,
   onLaunchFile,
   onShowInFolder,
@@ -78,43 +75,87 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
   onDelete,
 }) => {
   const [trailerActive, setTrailerActive] = useState(false);
+  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
 
   const trailerInfo = useMemo(() => getTrailerEmbedInfo(entry.trailerUrl), [entry.trailerUrl]);
 
-  const hintText = zoomZone
-    ? 'Click text or empty space to zoom out · Esc to return'
-    : focusStep === 0
-      ? 'Click flap to open · Click text to zoom · Drag to rotate'
-      : focusStep === 1
-        ? 'Click tape to slide out · Click text to zoom · Right-click to close'
-        : 'Click cassette to re-insert · Click label to zoom · Right-click to step back';
+  // Use uploaded/zipped album photos, or generate 3 crisp widescreen procedural stills automatically
+  const album: VhsAlbumItem[] = useMemo(() => {
+    if (entry.albumImages && entry.albumImages.length > 0) return entry.albumImages;
+    return [0, 1, 2].map((idx) => ({
+      url: generateAlbumStillDataUrl(entry, idx),
+      caption: `Archive Still 0${idx + 1} — ${entry.title} (${entry.year})`,
+    }));
+  }, [entry]);
+
+  const hintText =
+    vcrPhase !== 'idle'
+      ? vcrPhase === 'playing'
+        ? 'Now playing in Hi-Fi VCR · Click Eject to return'
+        : 'Loading cassette into VCR deck…'
+      : zoomZone
+        ? 'Click text or empty space to zoom out · Esc to return'
+        : focusStep === 0
+          ? 'Click top flap to open · Click text to zoom · Drag to rotate centered'
+          : focusStep === 1
+            ? 'Click tape to slide out top · Right-click to close'
+            : 'Click cassette to re-insert · Click label to zoom · Right-click to step back';
 
   const appDesc = entry.appDescription?.trim() || entry.description;
+  const isVcrActive = vcrPhase !== 'idle';
 
   return (
     <div className="pointer-events-none fixed inset-0 z-30">
-      {/* Quiet top-left back link (no bulky button clutter) */}
+      {/* Quiet top-left Back link */}
       <button
         id="btn-inspect-back"
         type="button"
         onClick={onBack}
-        className="pointer-events-auto fixed left-6 top-6 flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.18em] text-white/50 transition-colors hover:text-white"
+        className="pointer-events-auto fixed left-6 top-6 flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.18em] text-white/55 transition-colors hover:text-white"
       >
         <ArrowLeft className="h-3.5 w-3.5" />
         <span>Back</span>
       </button>
 
       {/* Whisper-quiet bottom-left gesture cue */}
-      <p className="pointer-events-none fixed bottom-6 left-6 font-mono text-[10px] tracking-[0.12em] text-white/32 sm:left-8">
+      <p className="pointer-events-none fixed bottom-6 left-6 hidden font-mono text-[10px] tracking-[0.1em] text-white/35 md:block sm:left-8">
         {hintText}
       </p>
 
-      {/* ======================== ASYMMETRIC RIGHT-SIDE INTERACTIVE LOGO DECAL ======================== */}
+      {/* Minimalist Bottom-Center Play / Eject VCR Button */}
+      {!zoomZone && (
+        <div className="pointer-events-auto fixed bottom-6 left-1/2 -translate-x-1/2">
+          {!isVcrActive ? (
+            <button
+              id="btn-focus-play-vcr"
+              type="button"
+              onClick={onPlayVcr}
+              className="group flex items-center gap-2.5 border border-white/30 bg-black/85 px-6 py-2 text-[10px] font-semibold uppercase tracking-[0.24em] text-white backdrop-blur-md transition-all hover:border-white hover:bg-white hover:text-black"
+            >
+              <Play className="h-3 w-3 fill-current" />
+              <span>Play in VCR</span>
+            </button>
+          ) : (
+            <button
+              id="btn-focus-eject-vcr"
+              type="button"
+              onClick={onEjectVcr}
+              disabled={vcrPhase !== 'playing'}
+              className="flex items-center gap-2.5 border border-[#56ffa8]/55 bg-[#07120e]/90 px-6 py-2 text-[10px] font-semibold uppercase tracking-[0.24em] text-[#56ffa8] backdrop-blur-md transition-all hover:border-[#56ffa8] hover:bg-[#56ffa8] hover:text-black disabled:opacity-60"
+            >
+              <Square className="h-2.5 w-2.5 fill-current" />
+              <span>{vcrPhase === 'playing' ? 'Eject Tape' : 'Inserting…'}</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Corner Clickable Logo Decal (keeps dead-center VHS completely unobstructed!) */}
       {!zoomZone && (
         <div
           className={[
-            'pointer-events-auto fixed right-[7%] top-1/2 flex w-[340px] max-w-[40vw] -translate-y-1/2 flex-col items-center text-center transition-all duration-500 sm:right-[9%]',
-            infoOpen ? 'opacity-0 pointer-events-none scale-95' : 'opacity-100 scale-100',
+            'pointer-events-auto fixed bottom-6 right-6 flex max-w-[260px] flex-col items-end text-right transition-all duration-300 sm:right-8',
+            infoOpen ? 'pointer-events-none opacity-0 scale-95' : 'opacity-100 scale-100',
           ].join(' ')}
         >
           <button
@@ -124,53 +165,46 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
               setTrailerActive(false);
               onToggleInfo();
             }}
-            className="group flex flex-col items-center focus:outline-none"
-            title="Click logo for film info, IMDb score & trailer"
+            className="group flex flex-col items-end focus:outline-none"
+            title="Click logo for summary, album & trailer"
           >
             {entry.logoDecalUrl ? (
               <img
                 src={entry.logoDecalUrl}
                 alt={entry.title}
-                className="max-h-36 max-w-full object-contain drop-shadow-[0_0_24px_rgba(255,255,255,0.08)] transition-transform duration-300 group-hover:scale-[1.03]"
+                className="max-h-14 max-w-[220px] object-contain opacity-90 transition-all duration-200 group-hover:scale-[1.04] group-hover:opacity-100"
               />
             ) : (
-              <div className="flex flex-col items-center transition-transform duration-300 group-hover:scale-[1.02]">
-                <span className="font-mono text-[10px] uppercase tracking-[0.28em] text-white/40">
-                  {entry.studio || 'ARCHIVE'} · {entry.year}
-                </span>
-                <h2 className="mt-3 font-display text-5xl font-semibold leading-[0.95] tracking-[0.02em] text-white sm:text-6xl">
+              <div className="flex flex-col items-end">
+                <span className="font-display text-3xl font-semibold leading-none tracking-[0.02em] text-white/90 transition-colors group-hover:text-white">
                   {entry.title}
-                </h2>
+                </span>
                 <span
-                  className="mt-3 text-[11px] font-medium uppercase tracking-[0.24em]"
+                  className="mt-1 text-[9px] font-medium uppercase tracking-[0.22em]"
                   style={{ color: entry.palette.accent || '#d9483b' }}
                 >
-                  {entry.subtitle}
+                  {entry.year} · Summary & Album
                 </span>
               </div>
             )}
-
-            {/* Subtle IMDb pill peek & open affordance */}
-            <div className="mt-6 flex items-center gap-3">
+            <div className="mt-1.5 flex items-center gap-2 font-mono text-[9px] uppercase tracking-[0.18em] text-white/40 transition-colors group-hover:text-white/80">
               {entry.imdbScore && (
-                <span className="inline-flex items-center gap-1 border border-white/18 px-2 py-0.5 font-mono text-[10px] text-white/70">
+                <span className="inline-flex items-center gap-1 text-white/70">
                   <Star className="h-2.5 w-2.5 fill-[#d6a456] text-[#d6a456]" />
                   {entry.imdbScore}
                 </span>
               )}
-              <span className="font-mono text-[9px] uppercase tracking-[0.24em] text-white/35 transition-colors group-hover:text-white/80">
-                Click decal for details
-              </span>
+              <span>Open Summary</span>
             </div>
           </button>
         </div>
       )}
 
-      {/* ======================== LOGO-TRIGGERED DETAILS OVERLAY ======================== */}
+      {/* ======================== LOGO-TRIGGERED SUMMARY, ALBUM & TRAILER OVERLAY ======================== */}
       <aside
         id="focus-details-overlay"
         className={[
-          'pointer-events-auto fixed bottom-8 right-6 top-8 z-40 flex w-[410px] max-w-[calc(100vw-3rem)] flex-col border border-white/18 bg-[#050505]/95 backdrop-blur-md transition-all duration-300 sm:right-10',
+          'pointer-events-auto fixed bottom-6 right-6 top-6 z-40 flex w-[430px] max-w-[calc(100vw-3rem)] flex-col border border-white/18 bg-[#050505]/96 backdrop-blur-md transition-all duration-300 sm:right-8',
           infoOpen
             ? 'translate-x-0 opacity-100'
             : 'pointer-events-none translate-x-6 opacity-0',
@@ -182,27 +216,27 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
               <img
                 src={entry.logoDecalUrl}
                 alt={entry.title}
-                className="max-h-12 max-w-[200px] object-contain"
+                className="max-h-12 max-w-[210px] object-contain"
               />
             ) : (
               <h2 className="font-display text-3xl font-medium leading-tight text-white">
                 {entry.title}
               </h2>
             )}
-            <div className="mt-2 flex flex-wrap items-center gap-2.5 font-mono text-[10px] uppercase tracking-[0.14em] text-white/50">
+            <div className="mt-2 flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase tracking-[0.14em] text-white/50">
               <span>{entry.year}</span>
               {entry.runtime && <span>· {entry.runtime}</span>}
               {entry.director && <span>· {entry.director}</span>}
             </div>
           </div>
-
           <button
             type="button"
             onClick={() => {
               setTrailerActive(false);
+              setLightboxIdx(null);
               onToggleInfo();
             }}
-            aria-label="Close details panel"
+            aria-label="Close summary overlay"
             className="p-1 text-white/45 transition-colors hover:text-white"
           >
             <X className="h-4 w-4" />
@@ -210,7 +244,7 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
         </div>
 
         <div className="flex-1 space-y-6 overflow-y-auto px-6 py-5">
-          {/* IMDb Rating Badge */}
+          {/* IMDb Rating */}
           {entry.imdbScore && (
             <div className="inline-flex items-center gap-2.5 border border-[#d6a456]/40 bg-[#d6a456]/10 px-3 py-1.5">
               <Star className="h-3.5 w-3.5 fill-[#d6a456] text-[#d6a456]" />
@@ -224,14 +258,38 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
             </div>
           )}
 
-          {/* Separate App Description / Editorial Copy */}
+          {/* Summary (Separate from Physical VHS Cover Copy) */}
           <div>
             <p className="mb-2 font-mono text-[9px] uppercase tracking-[0.2em] text-white/40">
-              Editorial Notes
+              Summary
             </p>
-            <p className="text-[13px] leading-relaxed text-white/82">
-              {appDesc}
-            </p>
+            <p className="text-[13px] leading-relaxed text-white/85">{appDesc}</p>
+          </div>
+
+          {/* Photo Album Strip */}
+          <div>
+            <div className="mb-2 flex items-center justify-between">
+              <p className="font-mono text-[9px] uppercase tracking-[0.2em] text-white/40">
+                Album ({album.length})
+              </p>
+              <span className="font-mono text-[9px] text-white/30">Click still to expand</span>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {album.map((item, idx) => (
+                <button
+                  key={`${item.url}-${idx}`}
+                  type="button"
+                  onClick={() => setLightboxIdx(idx)}
+                  className="group relative aspect-video overflow-hidden border border-white/15 bg-black transition-colors hover:border-white/60"
+                >
+                  <img
+                    src={item.url}
+                    alt={item.caption || `Still ${idx + 1}`}
+                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                  />
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* Lazy-Loaded Trailer Slot */}
@@ -240,23 +298,16 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
               Trailer
             </p>
             {trailerInfo.kind === 'none' ? (
-              <div className="border border-dashed border-white/15 bg-black px-4 py-5 text-center">
+              <div className="border border-dashed border-white/15 bg-black px-4 py-4 text-center">
                 <p className="text-[11px] text-white/40">
-                  No trailer linked yet. Add a YouTube/Vimeo URL or video path in Edit.
+                  No trailer linked yet. Add one in Edit or via a .zip pack.
                 </p>
-                <button
-                  type="button"
-                  onClick={onEdit}
-                  className="mt-2.5 font-mono text-[9px] uppercase tracking-[0.2em] text-white/65 underline underline-offset-4 hover:text-white"
-                >
-                  Configure Trailer
-                </button>
               </div>
             ) : !trailerActive ? (
               <button
                 type="button"
                 onClick={() => setTrailerActive(true)}
-                className="group flex aspect-video w-full flex-col items-center justify-center gap-2 border border-white/18 bg-black transition-colors hover:border-white/50"
+                className="group flex aspect-video w-full flex-col items-center justify-center gap-2 border border-white/18 bg-black transition-colors hover:border-white/55"
               >
                 <span className="flex h-11 w-11 items-center justify-center rounded-full border border-white/40 bg-white/10 text-white transition-transform group-hover:scale-105">
                   <Play className="ml-0.5 h-4 w-4 fill-current" />
@@ -277,15 +328,33 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
               </div>
             ) : (
               <div className="aspect-video w-full overflow-hidden border border-white/20 bg-black">
-                <video
-                  src={trailerInfo.src}
-                  controls
-                  autoPlay
-                  className="h-full w-full object-contain"
-                />
+                <video src={trailerInfo.src} controls autoPlay className="h-full w-full object-contain" />
               </div>
             )}
           </div>
+
+          {/* Extra Links from ZIP / Editor */}
+          {entry.extraLinks && entry.extraLinks.length > 0 && (
+            <div>
+              <p className="mb-2 font-mono text-[9px] uppercase tracking-[0.2em] text-white/40">
+                Links
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {entry.extraLinks.map((lnk, idx) => (
+                  <a
+                    key={idx}
+                    href={lnk.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="gallery-btn inline-flex items-center gap-1.5"
+                  >
+                    <Link2 className="h-3 w-3" />
+                    {lnk.label}
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Local File Launcher */}
           {entry.localPath && (
@@ -318,7 +387,6 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
           )}
         </div>
 
-        {/* Footer actions tucked cleanly inside the overlay */}
         <div className="flex items-center justify-between border-t border-white/12 px-6 py-3">
           <button
             type="button"
@@ -338,6 +406,57 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
           </button>
         </div>
       </aside>
+
+      {/* Album Lightbox Modal */}
+      {lightboxIdx !== null && album[lightboxIdx] && (
+        <div
+          className="pointer-events-auto fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/95 p-6 backdrop-blur-md"
+          onClick={() => setLightboxIdx(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxIdx(null)}
+            className="fixed right-6 top-6 p-2 text-white/60 hover:text-white"
+            aria-label="Close album viewer"
+          >
+            <X className="h-6 w-6" />
+          </button>
+
+          <div
+            className="relative flex max-w-4xl items-center gap-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setLightboxIdx((i) => (i! - 1 + album.length) % album.length)}
+              className="gallery-btn p-2"
+              aria-label="Previous image"
+            >
+              <ChevronLeft className="h-5 w-5" />
+            </button>
+            <div className="flex flex-col items-center">
+              <img
+                src={album[lightboxIdx].url}
+                alt={album[lightboxIdx].caption || 'Album still'}
+                className="max-h-[75vh] w-auto border border-white/20 object-contain"
+              />
+              {album[lightboxIdx].caption && (
+                <p className="mt-3 font-mono text-[11px] tracking-[0.1em] text-white/65">
+                  {album[lightboxIdx].caption}
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setLightboxIdx((i) => (i! + 1) % album.length)}
+              className="gallery-btn p-2"
+              aria-label="Next image"
+            >
+              <ChevronRight className="h-5 w-5" />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
+import { useFrame } from '@react-three/fiber';
 import gsap from 'gsap';
 import * as THREE from 'three';
 import type { TextZoomZone, VhsEntry } from '../../types/vhs';
@@ -18,19 +19,19 @@ const WALL_T = 0.022;
 interface VhsCaseModelProps {
   entry: VhsEntry;
   wearLevel?: number;
-  /** 0 = closed, 1 = opened (slipcase top flap opens + subtle peek, clamshell 180° swing, rigid box lid lifted) */
+  /** 0 = closed, 1 = opened (slipcase top flap opens + cassette peeks up, clamshell swings 180°, rigid box lid lifts) */
   openProgress?: number;
-  /** Additional manual cassette extraction amount (0 = seated inside, 1 = fully removed) */
+  /** 0 = seated inside, 1 = cassette slides cleanly UP out of the top of the box */
   tapeExtract?: number;
-  /** Subtle shelf peek when active on browse shelf */
+  /** Subtle shelf peek when active/hovered on browse shelf */
   shelfPeek?: number;
-  /** Trigger playback slide-off animation */
-  isPlaying?: boolean;
+  /** Full VCR insertion choreography phase: 'idle' | 'eject' | 'align' | 'insert' | 'playing' */
+  vcrPhase?: 'idle' | 'eject' | 'align' | 'insert' | 'playing';
   /** Spin the internal cassette spools */
   spinReels?: boolean;
   /** Animate transitions with GSAP */
   useGsap?: boolean;
-  /** Background dimming factor (0 = full lit, 1 = receded near-black for Focus Mode backdrop) */
+  /** Smoothly darken this box toward near-black when receding behind active/hovered tape */
   dimmed?: boolean;
   /** Enable clickable text-region hit-zones & direct flap/tape clicks */
   interactiveFocus?: boolean;
@@ -46,7 +47,7 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
   openProgress = 0,
   tapeExtract = 0,
   shelfPeek = 0,
-  isPlaying = false,
+  vcrPhase = 'idle',
   spinReels = false,
   useGsap = true,
   dimmed = false,
@@ -61,6 +62,11 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
   const lidRef = useRef<THREE.Group>(null);
   const cassetteRef = useRef<THREE.Group>(null);
   const caseShellRef = useRef<THREE.Group>(null);
+
+  // Refs to outer artwork materials so hover-dimming lerps at 60fps with ZERO React re-renders!
+  const artMatsRef = useRef<THREE.MeshPhysicalMaterial[]>([]);
+  const currentTint = useRef(new THREE.Color('#ffffff'));
+  const targetTintColor = useMemo(() => new THREE.Color(), []);
 
   const frontTex = useMemo(
     () => getVhsSlotTexture(entry, 'frontCover', wearLevel),
@@ -91,54 +97,98 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
     [isClamshell]
   );
 
-  const shellColor = isClamshell ? '#1b1b1e' : isRigid ? '#1d1b19' : '#2e2924';
+  const shellColor = isClamshell ? '#1c1c20' : isRigid ? '#1d1b19' : '#2e2924';
   const innerKraftColor = isClamshell ? '#141416' : isRigid ? '#201c1a' : '#8f7d64';
   const edgeTrimColor = entry.palette.primary;
-  // Smooth darkening tint color when receding into the Focus Mode OLED backdrop
-  const tintColor = dimmed ? '#242424' : '#ffffff';
+
+  // Glossy crisp clearcoat reflections on EVERY VHS case style!
+  const registerArtMat = (el: THREE.MeshPhysicalMaterial | null) => {
+    if (el && !artMatsRef.current.includes(el)) {
+      artMatsRef.current.push(el);
+    }
+  };
+  useEffect(() => {
+    artMatsRef.current = [];
+  }, [entry.caseStyle]);
+
+  useFrame((_, rawDelta) => {
+    const delta = Math.min(rawDelta, 0.05);
+    targetTintColor.set(dimmed ? '#2b2b2e' : '#ffffff');
+    const alpha = 1 - Math.exp(-8 * delta);
+    currentTint.current.lerp(targetTintColor, alpha);
+    for (const mat of artMatsRef.current) {
+      mat.color.copy(currentTint.current);
+    }
+  });
 
   const outerArtMatProps = isClamshell
     ? {
-        roughness: 0.24,
+        roughness: 0.22,
         roughnessMap,
         bumpMap,
         bumpScale: 0.004,
-        metalness: 0.06,
-        color: tintColor,
+        metalness: 0.08,
+        clearcoat: 0.96,
+        clearcoatRoughness: 0.1,
+        reflectivity: 0.95,
+        envMapIntensity: 1.35,
       }
-    : {
-        roughness: 0.88,
-        roughnessMap,
-        bumpMap,
-        bumpScale: 0.008,
-        metalness: 0.03,
-        color: tintColor,
-      };
+    : isRigid
+      ? {
+          roughness: 0.68,
+          roughnessMap,
+          bumpMap,
+          bumpScale: 0.007,
+          metalness: 0.05,
+          clearcoat: 0.42,
+          clearcoatRoughness: 0.28,
+          reflectivity: 0.68,
+          envMapIntensity: 1.15,
+        }
+      : {
+          // Laminated vintage cardboard slipcase catches subtle moving reflections on worn stock!
+          roughness: 0.72,
+          roughnessMap,
+          bumpMap,
+          bumpScale: 0.008,
+          metalness: 0.04,
+          clearcoat: 0.46,
+          clearcoatRoughness: 0.3,
+          reflectivity: 0.65,
+          envMapIntensity: 1.15,
+        };
 
   const plasticBodyMatProps = isClamshell
     ? {
-        color: dimmed ? '#0a0a0b' : shellColor,
-        roughness: 0.22,
+        color: dimmed ? '#0a0a0c' : shellColor,
+        roughness: 0.2,
         roughnessMap,
-        metalness: 0.08,
+        metalness: 0.12,
+        clearcoat: 0.9,
+        clearcoatRoughness: 0.12,
       }
     : {
-        color: dimmed ? '#0d0c0b' : innerKraftColor,
-        roughness: 0.94,
+        color: dimmed ? '#0e0c0b' : innerKraftColor,
+        roughness: 0.92,
         metalness: 0.0,
       };
 
+  // Choreographed GSAP animations: TOP-sliding cassette + VCR insertion choreography!
   useEffect(() => {
-    const duration = useGsap ? 0.68 : 0.0;
+    const duration = useGsap ? 0.65 : 0.0;
     const ease = 'power3.inOut';
+    const isVcrActive = vcrPhase !== 'idle';
 
-    // 1. Slipcase hinged top cardboard flap (opens up cleanly on Click 1!)
+    // 1. Slipcase hinged top tuck-flap (opens smoothly on Click 1 or VCR play)
     if (topFlapRef.current) {
-      const targetRotX = entry.caseStyle === 'slipcase' ? -Math.PI * 0.72 * openProgress : 0;
+      const targetRotX =
+        entry.caseStyle === 'slipcase'
+          ? -Math.PI * 0.82 * (openProgress || (isVcrActive ? 1 : 0))
+          : 0;
       if (useGsap) {
         gsap.to(topFlapRef.current.rotation, {
           x: targetRotX,
-          duration: 0.56,
+          duration: 0.54,
           ease: 'power3.out',
           overwrite: 'auto',
         });
@@ -147,9 +197,11 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
       }
     }
 
-    // 2. Clamshell hinged front cover (swings open 180°)
+    // 2. Clamshell hinged front cover (180° swing)
     if (hingeRef.current) {
-      const targetRotY = isClamshell ? -Math.PI * 0.96 * openProgress : 0;
+      const targetRotY = isClamshell
+        ? -Math.PI * 0.96 * (openProgress || (isVcrActive ? 1 : 0))
+        : 0;
       if (useGsap) {
         gsap.to(hingeRef.current.rotation, {
           y: targetRotY,
@@ -164,13 +216,13 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
 
     // 3. Collector's Rigid Box telescoping lid lift
     if (lidRef.current) {
-      const targetY = isRigid ? openProgress * 2.15 : 0;
-      const targetZ = isRigid ? openProgress * 0.06 : 0;
+      const targetY = isRigid ? (openProgress || (isVcrActive ? 1 : 0)) * 2.18 : 0;
+      const targetZ = isRigid ? (openProgress || (isVcrActive ? 1 : 0)) * 0.08 : 0;
       if (useGsap) {
         gsap.to(lidRef.current.position, {
           y: targetY,
           z: targetZ,
-          duration: 0.76,
+          duration: 0.72,
           ease: 'power3.inOut',
           overwrite: 'auto',
         });
@@ -180,72 +232,134 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
       }
     }
 
-    // 4. Cassette sliding / extraction / playback motion
-    if (cassetteRef.current) {
-      let tx = 0;
-      let ty = 0;
-      let tz = 0;
-      let rotY = 0;
-      let rotZ = 0;
-
-      if (isPlaying) {
-        tx = 1.65;
-        ty = 0.08;
-        tz = 1.35;
-        rotY = -0.35;
-        rotZ = -0.06;
-      } else if (tapeExtract > 0.01) {
-        tx = isClamshell ? 1.3 * tapeExtract : 1.22 * tapeExtract;
-        tz = 0.22 * tapeExtract;
-        rotY = -0.14 * tapeExtract;
-      } else if (entry.caseStyle === 'slipcase') {
-        const amount = Math.max(openProgress * 0.56, shelfPeek * 0.24);
-        tx = amount;
-        ty = openProgress * 0.08;
-        tz = amount * 0.018;
-      } else if (isClamshell && openProgress > 0.5) {
-        tz = 0.05 * (openProgress - 0.5) * 2;
-      } else if (isRigid && openProgress > 0.3) {
-        tz = 0.08 * openProgress;
-      }
-
+    // 4. Case shell shifts gently back & aside during VCR play so VCR deck owns center stage!
+    if (caseShellRef.current) {
+      const targetX = isVcrActive ? -1.42 : 0;
+      const targetY = isVcrActive ? 0.14 : 0;
+      const targetZ = isVcrActive ? -1.25 : 0;
+      const targetRotY = isVcrActive ? 0.34 : 0;
       if (useGsap) {
+        gsap.to(caseShellRef.current.position, {
+          x: targetX,
+          y: targetY,
+          z: targetZ,
+          duration: 0.68,
+          ease: 'power3.inOut',
+          overwrite: 'auto',
+        });
+        gsap.to(caseShellRef.current.rotation, {
+          y: targetRotY,
+          duration: 0.68,
+          ease: 'power3.inOut',
+          overwrite: 'auto',
+        });
+      } else {
+        caseShellRef.current.position.set(targetX, targetY, targetZ);
+        caseShellRef.current.rotation.set(0, targetRotY, 0);
+      }
+    }
+
+    // 5. Cassette: slides straight UP out the TOP of the box (+Y), OR runs VCR insert sequence!
+    if (cassetteRef.current) {
+      if (vcrPhase === 'eject') {
         gsap.to(cassetteRef.current.position, {
-          x: tx,
-          y: ty,
-          z: tz,
-          duration: isPlaying ? 0.65 : 0.72,
-          ease: isPlaying ? 'power2.in' : 'power3.out',
+          x: -1.42,
+          y: 2.02,
+          z: -1.0,
+          duration: 0.62,
+          ease: 'power3.out',
           overwrite: 'auto',
         });
         gsap.to(cassetteRef.current.rotation, {
-          y: rotY,
-          z: rotZ,
-          duration: isPlaying ? 0.65 : 0.72,
-          ease: 'power3.out',
+          x: 0,
+          y: 0.2,
+          z: 0,
+          duration: 0.5,
           overwrite: 'auto',
         });
-      } else {
-        cassetteRef.current.position.set(tx, ty, tz);
-        cassetteRef.current.rotation.set(0, rotY, rotZ);
-      }
-    }
-
-    // Subtle shift of case shell when cassette is fully extracted
-    if (caseShellRef.current) {
-      const shiftX = tapeExtract > 0.01 && !isPlaying ? -0.45 * tapeExtract : 0;
-      if (useGsap) {
-        gsap.to(caseShellRef.current.position, {
-          x: shiftX,
+      } else if (vcrPhase === 'align') {
+        // Flip cassette flat horizontally directly in front of the VCR slot door!
+        gsap.to(cassetteRef.current.position, {
+          x: -0.68,
+          y: -0.84,
+          z: 1.85,
+          duration: 0.68,
+          ease: 'power3.inOut',
+          overwrite: 'auto',
+        });
+        gsap.to(cassetteRef.current.rotation, {
+          x: -Math.PI / 2,
+          y: 0,
+          z: 0,
+          duration: 0.68,
+          ease: 'power3.inOut',
+          overwrite: 'auto',
+        });
+      } else if (vcrPhase === 'insert' || vcrPhase === 'playing') {
+        // Push cassette cleanly INSIDE the VCR deck slot & seat down!
+        gsap.to(cassetteRef.current.position, {
+          x: -0.68,
+          y: -0.88,
+          z: -0.12,
           duration: 0.72,
+          ease: 'power2.inOut',
+          overwrite: 'auto',
+        });
+        gsap.to(cassetteRef.current.rotation, {
+          x: -Math.PI / 2,
+          y: 0,
+          z: 0,
+          duration: 0.5,
+          overwrite: 'auto',
+        });
+      } else if (tapeExtract > 0.01) {
+        // Straight UP out of the top opening of the VHS box (+Y)!
+        gsap.to(cassetteRef.current.position, {
+          x: 0,
+          y: 1.98 * tapeExtract,
+          z: 0.06 * tapeExtract,
+          duration: 0.74,
+          ease: 'power3.out',
+          overwrite: 'auto',
+        });
+        gsap.to(cassetteRef.current.rotation, {
+          x: 0.04 * tapeExtract,
+          y: 0,
+          z: 0,
+          duration: 0.65,
           ease: 'power3.out',
           overwrite: 'auto',
         });
       } else {
-        caseShellRef.current.position.x = shiftX;
+        // Closed (0) OR Top-flap open with cassette peeking UP out of top (+Y)!
+        const peekY = Math.max(
+          entry.caseStyle === 'slipcase' ? openProgress * 0.48 : openProgress * 0.16,
+          shelfPeek * 0.28
+        );
+        const peekZ = isClamshell && openProgress > 0.4 ? 0.06 : isRigid && openProgress > 0.3 ? 0.08 : 0;
+        if (useGsap) {
+          gsap.to(cassetteRef.current.position, {
+            x: 0,
+            y: peekY,
+            z: peekZ,
+            duration: 0.65,
+            ease: 'power3.out',
+            overwrite: 'auto',
+          });
+          gsap.to(cassetteRef.current.rotation, {
+            x: 0,
+            y: 0,
+            z: 0,
+            duration: 0.55,
+            overwrite: 'auto',
+          });
+        } else {
+          cassetteRef.current.position.set(0, peekY, peekZ);
+          cassetteRef.current.rotation.set(0, 0, 0);
+        }
       }
     }
-  }, [entry.caseStyle, openProgress, tapeExtract, shelfPeek, isPlaying, useGsap, isClamshell, isRigid]);
+  }, [entry.caseStyle, openProgress, tapeExtract, shelfPeek, vcrPhase, useGsap, isClamshell, isRigid]);
 
   const halfW = CASE_W / 2;
   const halfH = CASE_H / 2;
@@ -278,45 +392,46 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
   };
 
   return (
-    <group
-      name={`vhs-case-${entry.id}`}
-      onClick={handleShellClick}
-      onPointerOver={(e) => {
-        if (interactiveFocus && onCaseClick) {
-          e.stopPropagation();
-          document.body.style.cursor = 'pointer';
-        }
-      }}
-      onPointerOut={() => {
-        if (interactiveFocus) document.body.style.cursor = 'default';
-      }}
-    >
-      <group ref={caseShellRef}>
-        {/* ======================== 1. CARDBOARD SLIPCASE ======================== */}
+    <group name={`vhs-root-${entry.id}`}>
+      <group
+        ref={caseShellRef}
+        name={`vhs-case-${entry.id}`}
+        onClick={handleShellClick}
+        onPointerOver={(e) => {
+          if (interactiveFocus && onCaseClick) {
+            e.stopPropagation();
+            document.body.style.cursor = 'pointer';
+          }
+        }}
+        onPointerOut={() => {
+          if (interactiveFocus) document.body.style.cursor = 'default';
+        }}
+      >
+        {/* ======================== 1. CARDBOARD SLIPCASE (TOP-OPENING) ======================== */}
         {entry.caseStyle === 'slipcase' && (
           <group name="slipcase-shell">
-            {/* Front wall + artwork + kraft lining */}
+            {/* Front panel */}
             <mesh position={[0, 0, halfD - WALL_T / 2]}>
               <boxGeometry args={[CASE_W, CASE_H, WALL_T]} />
-              <meshStandardMaterial color={dimmed ? '#11100f' : edgeTrimColor} roughness={0.88} />
+              <meshStandardMaterial color={dimmed ? '#11100f' : edgeTrimColor} roughness={0.86} />
             </mesh>
             <mesh position={[0, 0, halfD + 0.001]}>
               <planeGeometry args={[CASE_W, CASE_H]} />
-              <meshStandardMaterial map={frontTex} {...outerArtMatProps} />
+              <meshPhysicalMaterial ref={registerArtMat} map={frontTex} {...outerArtMatProps} />
             </mesh>
             <mesh position={[0, 0, halfD - WALL_T - 0.001]} rotation={[0, Math.PI, 0]}>
               <planeGeometry args={[CASE_W - 0.01, CASE_H - 0.01]} />
               <meshStandardMaterial color={dimmed ? '#0c0b09' : innerKraftColor} roughness={0.96} />
             </mesh>
 
-            {/* Back wall + artwork + kraft lining */}
+            {/* Back panel */}
             <mesh position={[0, 0, -(halfD - WALL_T / 2)]}>
               <boxGeometry args={[CASE_W, CASE_H, WALL_T]} />
-              <meshStandardMaterial color={dimmed ? '#11100f' : edgeTrimColor} roughness={0.88} />
+              <meshStandardMaterial color={dimmed ? '#11100f' : edgeTrimColor} roughness={0.86} />
             </mesh>
             <mesh position={[0, 0, -(halfD + 0.001)]} rotation={[0, Math.PI, 0]}>
               <planeGeometry args={[CASE_W, CASE_H]} />
-              <meshStandardMaterial map={backTex} {...outerArtMatProps} />
+              <meshPhysicalMaterial ref={registerArtMat} map={backTex} {...outerArtMatProps} />
             </mesh>
             <mesh position={[0, 0, -(halfD - WALL_T - 0.001)]}>
               <planeGeometry args={[CASE_W - 0.01, CASE_H - 0.01]} />
@@ -326,36 +441,22 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
             {/* Closed Left Spine panel (-X) */}
             <mesh position={[-(halfW - WALL_T / 2), 0, 0]}>
               <boxGeometry args={[WALL_T, CASE_H, CASE_D]} />
-              <meshStandardMaterial color={dimmed ? '#11100f' : edgeTrimColor} roughness={0.88} />
+              <meshStandardMaterial color={dimmed ? '#11100f' : edgeTrimColor} roughness={0.86} />
             </mesh>
             <mesh position={[-(halfW + 0.001), 0, 0]} rotation={[0, -Math.PI / 2, 0]}>
               <planeGeometry args={[CASE_D, CASE_H]} />
-              <meshStandardMaterial map={spineTex} {...outerArtMatProps} />
+              <meshPhysicalMaterial ref={registerArtMat} map={spineTex} {...outerArtMatProps} />
             </mesh>
 
-            {/* Hinged Top Tuck-Flap (+Y edge, flips open smoothly on Click 1!) */}
-            <group ref={topFlapRef} position={[0, halfH, -halfD]}>
-              <group position={[0, 0, halfD]}>
-                <mesh position={[0, -WALL_T / 2, 0]}>
-                  <boxGeometry args={[CASE_W, WALL_T, CASE_D]} />
-                  <meshStandardMaterial color={dimmed ? '#11100f' : edgeTrimColor} roughness={0.9} />
-                </mesh>
-                <mesh position={[0, 0.002, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-                  <planeGeometry args={[CASE_W, CASE_D]} />
-                  <meshStandardMaterial map={topFlapTex} {...outerArtMatProps} />
-                </mesh>
-                {/* Pale inner cardboard tuck lip underside */}
-                <mesh position={[0, -WALL_T - 0.001, 0]} rotation={[Math.PI / 2, 0, 0]}>
-                  <planeGeometry args={[CASE_W - 0.01, CASE_D - 0.01]} />
-                  <meshStandardMaterial color={dimmed ? '#0c0b09' : '#c9bda6'} roughness={0.96} />
-                </mesh>
-                {/* Small front tuck tab */}
-                <mesh position={[0, -WALL_T - 0.055, halfD - 0.014]}>
-                  <boxGeometry args={[CASE_W - 0.06, 0.11, 0.012]} />
-                  <meshStandardMaterial color={dimmed ? '#0c0b09' : '#c7baa1'} roughness={0.96} />
-                </mesh>
-              </group>
-            </group>
+            {/* Closed Right Side Wall (+X) so cassette slides cleanly out the TOP opening! */}
+            <mesh position={[halfW - WALL_T / 2, 0, 0]}>
+              <boxGeometry args={[WALL_T, CASE_H, CASE_D]} />
+              <meshStandardMaterial color={dimmed ? '#11100f' : edgeTrimColor} roughness={0.86} />
+            </mesh>
+            <mesh position={[halfW + 0.001, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
+              <planeGeometry args={[CASE_D, CASE_H]} />
+              <meshPhysicalMaterial ref={registerArtMat} map={spineTex} {...outerArtMatProps} />
+            </mesh>
 
             {/* Bottom wall (-Y) */}
             <mesh position={[0, -(halfH - WALL_T / 2), 0]}>
@@ -363,15 +464,38 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
               <meshStandardMaterial color={dimmed ? '#11100f' : edgeTrimColor} roughness={0.9} />
             </mesh>
 
-            {/* Exposed raw pale kraft edges on open right side (+X) */}
-            <mesh position={[halfW - 0.006, 0, halfD - WALL_T / 2]}>
-              <boxGeometry args={[0.01, CASE_H - 0.006, WALL_T - 0.002]} />
-              <meshStandardMaterial color={dimmed ? '#161513' : '#c9bda7'} roughness={0.97} />
+            {/* Exposed raw pale kraft rim around the TOP opening */}
+            <mesh position={[0, halfH - 0.004, halfD - WALL_T / 2]}>
+              <boxGeometry args={[CASE_W - 0.01, 0.008, WALL_T]} />
+              <meshStandardMaterial color={dimmed ? '#161513' : '#cfc2aa'} roughness={0.96} />
             </mesh>
-            <mesh position={[halfW - 0.006, 0, -(halfD - WALL_T / 2)]}>
-              <boxGeometry args={[0.01, CASE_H - 0.006, WALL_T - 0.002]} />
-              <meshStandardMaterial color={dimmed ? '#161513' : '#c9bda7'} roughness={0.97} />
+            <mesh position={[0, halfH - 0.004, -(halfD - WALL_T / 2)]}>
+              <boxGeometry args={[CASE_W - 0.01, 0.008, WALL_T]} />
+              <meshStandardMaterial color={dimmed ? '#161513' : '#cfc2aa'} roughness={0.96} />
             </mesh>
+
+            {/* Hinged Top Cardboard Tuck-Flap (+Y edge, flips open smoothly on Click 1!) */}
+            <group ref={topFlapRef} position={[0, halfH, -halfD]}>
+              <group position={[0, 0, halfD]}>
+                <mesh position={[0, -WALL_T / 2, 0]}>
+                  <boxGeometry args={[CASE_W, WALL_T, CASE_D]} />
+                  <meshStandardMaterial color={dimmed ? '#11100f' : edgeTrimColor} roughness={0.88} />
+                </mesh>
+                <mesh position={[0, 0.002, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+                  <planeGeometry args={[CASE_W, CASE_D]} />
+                  <meshPhysicalMaterial ref={registerArtMat} map={topFlapTex} {...outerArtMatProps} />
+                </mesh>
+                {/* Pale inner cardboard tuck lip underside */}
+                <mesh position={[0, -WALL_T - 0.001, 0]} rotation={[Math.PI / 2, 0, 0]}>
+                  <planeGeometry args={[CASE_W - 0.01, CASE_D - 0.01]} />
+                  <meshStandardMaterial color={dimmed ? '#0c0b09' : '#c9bda6'} roughness={0.96} />
+                </mesh>
+                <mesh position={[0, -WALL_T - 0.055, halfD - 0.014]}>
+                  <boxGeometry args={[CASE_W - 0.06, 0.11, 0.012]} />
+                  <meshStandardMaterial color={dimmed ? '#0c0b09' : '#c7baa1'} roughness={0.96} />
+                </mesh>
+              </group>
+            </group>
           </group>
         )}
 
@@ -380,83 +504,55 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
           <group name="clamshell-shell">
             <mesh position={[0, 0, -(halfD + 0.008)]}>
               <boxGeometry args={[CASE_W + 0.08, CASE_H + 0.08, 0.03]} />
-              <meshStandardMaterial {...plasticBodyMatProps} />
+              <meshPhysicalMaterial {...plasticBodyMatProps} />
             </mesh>
             <mesh position={[0, 0, -(halfD + 0.025)]} rotation={[0, Math.PI, 0]}>
               <planeGeometry args={[CASE_W + 0.02, CASE_H + 0.02]} />
-              <meshStandardMaterial map={backTex} {...outerArtMatProps} />
-            </mesh>
-            <mesh position={[0, 0, -(halfD + 0.027)]} rotation={[0, Math.PI, 0]}>
-              <planeGeometry args={[CASE_W + 0.04, CASE_H + 0.04]} />
-              <meshPhysicalMaterial
-                color="#ffffff"
-                transparent
-                opacity={dimmed ? 0.02 : 0.09}
-                roughness={0.08}
-                clearcoat={1}
-                depthWrite={false}
-              />
+              <meshPhysicalMaterial ref={registerArtMat} map={backTex} {...outerArtMatProps} />
             </mesh>
             <mesh position={[0, halfH + 0.025, -0.04]}>
               <boxGeometry args={[CASE_W + 0.08, 0.032, 0.19]} />
-              <meshStandardMaterial {...plasticBodyMatProps} />
+              <meshPhysicalMaterial {...plasticBodyMatProps} />
             </mesh>
             <mesh position={[0, -(halfH + 0.025), -0.04]}>
               <boxGeometry args={[CASE_W + 0.08, 0.032, 0.19]} />
-              <meshStandardMaterial {...plasticBodyMatProps} />
+              <meshPhysicalMaterial {...plasticBodyMatProps} />
             </mesh>
             <mesh position={[halfW + 0.025, 0, -0.04]}>
               <boxGeometry args={[0.032, CASE_H + 0.08, 0.19]} />
-              <meshStandardMaterial {...plasticBodyMatProps} />
+              <meshPhysicalMaterial {...plasticBodyMatProps} />
             </mesh>
-            {[-0.45, 0.45].map((yPos, i) => (
-              <mesh key={i} position={[halfW + 0.038, yPos, 0.03]}>
-                <boxGeometry args={[0.024, 0.16, 0.06]} />
-                <meshStandardMaterial {...plasticBodyMatProps} />
-              </mesh>
-            ))}
             <mesh position={[-(halfW + 0.028), 0, 0]}>
               <boxGeometry args={[0.032, CASE_H + 0.08, CASE_D + 0.046]} />
-              <meshStandardMaterial {...plasticBodyMatProps} />
+              <meshPhysicalMaterial {...plasticBodyMatProps} />
             </mesh>
             <mesh position={[-(halfW + 0.046), 0, 0]} rotation={[0, -Math.PI / 2, 0]}>
               <planeGeometry args={[CASE_D + 0.02, CASE_H + 0.02]} />
-              <meshStandardMaterial map={spineTex} {...outerArtMatProps} />
+              <meshPhysicalMaterial ref={registerArtMat} map={spineTex} {...outerArtMatProps} />
             </mesh>
 
-            {/* Hinged Front Cover (pivots 180°) */}
+            {/* Hinged Front Cover (180°) */}
             <group ref={hingeRef} position={[-(halfW + 0.028), 0, halfD + 0.012]}>
               <group position={[halfW + 0.028, 0, 0]}>
                 <mesh>
                   <boxGeometry args={[CASE_W + 0.08, CASE_H + 0.08, 0.03]} />
-                  <meshStandardMaterial {...plasticBodyMatProps} />
+                  <meshPhysicalMaterial {...plasticBodyMatProps} />
                 </mesh>
                 <mesh position={[0, 0, 0.017]}>
                   <planeGeometry args={[CASE_W + 0.02, CASE_H + 0.02]} />
-                  <meshStandardMaterial map={frontTex} {...outerArtMatProps} />
-                </mesh>
-                <mesh position={[0, 0, 0.019]}>
-                  <planeGeometry args={[CASE_W + 0.04, CASE_H + 0.04]} />
-                  <meshPhysicalMaterial
-                    color="#ffffff"
-                    transparent
-                    opacity={dimmed ? 0.02 : 0.1}
-                    roughness={0.07}
-                    clearcoat={1}
-                    depthWrite={false}
-                  />
+                  <meshPhysicalMaterial ref={registerArtMat} map={frontTex} {...outerArtMatProps} />
                 </mesh>
                 <mesh position={[0, halfH + 0.025, -0.045]}>
                   <boxGeometry args={[CASE_W + 0.08, 0.028, 0.075]} />
-                  <meshStandardMaterial {...plasticBodyMatProps} />
+                  <meshPhysicalMaterial {...plasticBodyMatProps} />
                 </mesh>
                 <mesh position={[0, -(halfH + 0.025), -0.045]}>
                   <boxGeometry args={[CASE_W + 0.08, 0.028, 0.075]} />
-                  <meshStandardMaterial {...plasticBodyMatProps} />
+                  <meshPhysicalMaterial {...plasticBodyMatProps} />
                 </mesh>
                 <mesh position={[halfW + 0.025, 0, -0.045]}>
                   <boxGeometry args={[0.028, CASE_H + 0.08, 0.075]} />
-                  <meshStandardMaterial {...plasticBodyMatProps} />
+                  <meshPhysicalMaterial {...plasticBodyMatProps} />
                 </mesh>
               </group>
             </group>
@@ -487,14 +583,6 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
                 <boxGeometry args={[CASE_W, 0.48, 0.024]} />
                 <meshStandardMaterial color={dimmed ? '#090909' : '#191716'} roughness={0.86} />
               </mesh>
-              <mesh position={[0, -(halfH - 0.48), halfD - 0.012]}>
-                <boxGeometry args={[CASE_W, 0.018, 0.026]} />
-                <meshStandardMaterial
-                  color={dimmed ? '#141210' : entry.palette.accent}
-                  roughness={0.5}
-                  metalness={0.35}
-                />
-              </mesh>
             </group>
 
             <group ref={lidRef} name="rigid-outer-lid">
@@ -504,7 +592,7 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
               </mesh>
               <mesh position={[0, 0.01, halfD + 0.029]}>
                 <planeGeometry args={[CASE_W + 0.07, CASE_H + 0.07]} />
-                <meshStandardMaterial map={frontTex} {...outerArtMatProps} />
+                <meshPhysicalMaterial ref={registerArtMat} map={frontTex} {...outerArtMatProps} />
               </mesh>
               <mesh position={[0, 0.01, -(halfD + 0.012)]}>
                 <boxGeometry args={[CASE_W + 0.07, CASE_H + 0.07, 0.032]} />
@@ -512,7 +600,7 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
               </mesh>
               <mesh position={[0, 0.01, -(halfD + 0.029)]} rotation={[0, Math.PI, 0]}>
                 <planeGeometry args={[CASE_W + 0.07, CASE_H + 0.07]} />
-                <meshStandardMaterial map={backTex} {...outerArtMatProps} />
+                <meshPhysicalMaterial ref={registerArtMat} map={backTex} {...outerArtMatProps} />
               </mesh>
               <mesh position={[-(halfW + 0.022), 0.01, 0]}>
                 <boxGeometry args={[0.032, CASE_H + 0.07, CASE_D + 0.056]} />
@@ -520,7 +608,7 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
               </mesh>
               <mesh position={[-(halfW + 0.039), 0.01, 0]} rotation={[0, -Math.PI / 2, 0]}>
                 <planeGeometry args={[CASE_D + 0.056, CASE_H + 0.07]} />
-                <meshStandardMaterial map={spineTex} {...outerArtMatProps} />
+                <meshPhysicalMaterial ref={registerArtMat} map={spineTex} {...outerArtMatProps} />
               </mesh>
               <mesh position={[halfW + 0.022, 0.01, 0]}>
                 <boxGeometry args={[0.032, CASE_H + 0.07, CASE_D + 0.056]} />
@@ -528,9 +616,11 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
               </mesh>
               <mesh position={[halfW + 0.039, 0.01, 0]} rotation={[0, Math.PI / 2, 0]}>
                 <planeGeometry args={[CASE_D + 0.056, CASE_H + 0.07]} />
-                <meshStandardMaterial
+                <meshPhysicalMaterial
                   color={dimmed ? '#0c0c0d' : entry.palette.secondary}
-                  roughness={0.88}
+                  roughness={0.5}
+                  clearcoat={0.45}
+                  clearcoatRoughness={0.28}
                 />
               </mesh>
               <mesh position={[0, halfH + 0.032, 0]}>
@@ -541,20 +631,23 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
           </group>
         )}
 
-        {/* Interactive Click-to-Zoom Hit-Zones on readable text areas (Focus Mode only!) */}
-        {interactiveFocus && (
+        {/* Click-to-zoom text hit-zones (Focus Mode only) */}
+        {interactiveFocus && vcrPhase === 'idle' && (
           <group name="text-zoom-hit-zones">
-            {/* Front cover title region */}
-            <mesh position={[0, 0.72, halfD + (isClamshell ? 0.036 : isRigid ? 0.034 : 0.008)]} {...zoneHandlers('frontTitle')}>
+            <mesh
+              position={[0, 0.72, halfD + (isClamshell ? 0.036 : isRigid ? 0.034 : 0.008)]}
+              {...zoneHandlers('frontTitle')}
+            >
               <planeGeometry args={[0.92, 0.34]} />
               <meshBasicMaterial transparent opacity={0} depthWrite={false} />
             </mesh>
-            {/* Front cover lower credits & VHS specs */}
-            <mesh position={[0, -0.72, halfD + (isClamshell ? 0.036 : isRigid ? 0.034 : 0.008)]} {...zoneHandlers('frontCredits')}>
+            <mesh
+              position={[0, -0.72, halfD + (isClamshell ? 0.036 : isRigid ? 0.034 : 0.008)]}
+              {...zoneHandlers('frontCredits')}
+            >
               <planeGeometry args={[0.92, 0.36]} />
               <meshBasicMaterial transparent opacity={0} depthWrite={false} />
             </mesh>
-            {/* Back cover synopsis */}
             <mesh
               position={[0, -0.02, -(halfD + (isClamshell ? 0.036 : isRigid ? 0.034 : 0.008))]}
               rotation={[0, Math.PI, 0]}
@@ -563,7 +656,6 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
               <planeGeometry args={[0.9, 0.62]} />
               <meshBasicMaterial transparent opacity={0} depthWrite={false} />
             </mesh>
-            {/* Back cover technical credits & barcode */}
             <mesh
               position={[0, -0.64, -(halfD + (isClamshell ? 0.036 : isRigid ? 0.034 : 0.008))]}
               rotation={[0, Math.PI, 0]}
@@ -572,7 +664,6 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
               <planeGeometry args={[0.9, 0.48]} />
               <meshBasicMaterial transparent opacity={0} depthWrite={false} />
             </mesh>
-            {/* Spine vertical typography */}
             <mesh
               position={[-(halfW + (isClamshell ? 0.052 : isRigid ? 0.046 : 0.008)), 0, 0]}
               rotation={[0, -Math.PI / 2, 0]}
@@ -583,17 +674,17 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
             </mesh>
           </group>
         )}
+      </group>
 
-        {/* Removable VHS Cassette nested inside hollow cavity */}
-        <group ref={cassetteRef}>
-          <CassetteModel
-            entry={entry}
-            spinReels={spinReels}
-            interactiveZones={interactiveFocus && tapeExtract > 0.5}
-            onCassetteClick={interactiveFocus ? onCassetteClick : undefined}
-            onTextZoneClick={interactiveFocus ? onTextZoneClick : undefined}
-          />
-        </group>
+      {/* Removable VHS Cassette — independent sibling of shell so VCR insertion animates seamlessly! */}
+      <group ref={cassetteRef}>
+        <CassetteModel
+          entry={entry}
+          spinReels={spinReels || vcrPhase === 'playing'}
+          interactiveZones={interactiveFocus && tapeExtract > 0.5 && vcrPhase === 'idle'}
+          onCassetteClick={interactiveFocus && vcrPhase === 'idle' ? onCassetteClick : undefined}
+          onTextZoneClick={interactiveFocus && vcrPhase === 'idle' ? onTextZoneClick : undefined}
+        />
       </group>
     </group>
   );

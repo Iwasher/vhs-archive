@@ -1080,3 +1080,43 @@ export function generateBumpCanvas(kind: 'cardboard' | 'plastic'): HTMLCanvasEle
   }
   return canvas;
 }
+
+/**
+ * Generates crisp widescreen 16:9 archival still frames for the Focus Mode logo album
+ * whenever an entry doesn't yet have custom uploaded album photos.
+ */
+export function generateAlbumStillDataUrl(entry: VhsEntry, frameIndex: number): string {
+  const w = 640;
+  const h = 360;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  const seed = hashString(`${entry.id}-album-${frameIndex}`);
+
+  drawArtworkMotif(ctx, entry, 0, 0, w, h, seed + frameIndex * 37);
+
+  // Subtle theatrical letterbox vignette & archival frame stamp
+  const vig = ctx.createRadialGradient(w / 2, h / 2, w * 0.16, w / 2, h / 2, w * 0.65);
+  vig.addColorStop(0, 'rgba(0,0,0,0)');
+  vig.addColorStop(1, 'rgba(0,0,0,0.58)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.fillStyle = 'rgba(0,0,0,0.72)';
+  ctx.fillRect(0, 0, w, 26);
+  ctx.fillRect(0, h - 26, w, 26);
+
+  ctx.fillStyle = 'rgba(245,240,230,0.55)';
+  ctx.font = '500 10px "JetBrains Mono", monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText(
+    `STILL 0${frameIndex + 1}  /  ${entry.catalogNumber || entry.year}`,
+    16,
+    h - 9
+  );
+  ctx.textAlign = 'right';
+  ctx.fillText((entry.format || 'SP / NTSC').slice(0, 22), w - 16, h - 9);
+
+  return canvas.toDataURL('image/jpeg', 0.85);
+}

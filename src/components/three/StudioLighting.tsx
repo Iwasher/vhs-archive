@@ -3,78 +3,94 @@ import { Environment, Lightformer } from '@react-three/drei';
 
 interface StudioLightingProps {
   focused: boolean;
+  dimAmbient?: boolean;
 }
 
 /**
- * Lightweight OLED-black studio lighting rig:
- * - Zero post-processing passes, zero fog wash, pure #000000 void
- * - Low-cost procedural PMREM Lightformers for crisp specular edge reflections
- * - Subtle rim light separating matte cardboard and glossy clamshell edges from black
+ * Lightweight OLED-black studio lighting rig engineered for crisp reflections on every VHS box:
+ * - Zero heavy post-processing (no SSAO, no multi-pass bloom, no real-time raytracing)
+ * - 1-frame baked PMREM Lightformer strips producing glossy moving highlights as boxes rotate/slide
  */
-export const StudioLighting: React.FC<StudioLightingProps> = ({ focused }) => {
+export const StudioLighting: React.FC<StudioLightingProps> = ({ focused, dimAmbient = false }) => {
+  const ambientLevel = focused ? 0.36 : dimAmbient ? 0.22 : 0.44;
+  const envLevel = focused ? 1.05 : dimAmbient ? 0.72 : 1.15;
+
   return (
     <>
-      <ambientLight intensity={focused ? 0.34 : 0.42} color="#f5f1e8" />
+      <ambientLight intensity={ambientLevel} color="#f5f1e8" />
 
-      {/* Crisp overhead studio softbox key */}
+      {/* Overhead studio softbox key */}
       <directionalLight
-        position={[3.8, 5.4, 5.6]}
-        intensity={focused ? 1.85 : 1.75}
+        position={[3.6, 5.6, 5.8]}
+        intensity={focused ? 1.95 : 1.85}
         color="#fff8ee"
       />
 
-      {/* Strong cool specular rim light along case silhouettes so edges pop off #000000 */}
+      {/* Strong cool left rim light separating case edges from #000000 */}
       <directionalLight
-        position={[-4.8, 3.2, -3.6]}
-        intensity={focused ? 1.65 : 1.5}
-        color="#dce8ff"
+        position={[-4.8, 3.4, -3.2]}
+        intensity={focused ? 1.75 : 1.65}
+        color="#dce9ff"
       />
 
-      {/* Right-edge rim kicker for angled wave carousel highlights */}
+      {/* Crisp right edge specular kicker */}
       <directionalLight
-        position={[5.2, 0.8, -2.5]}
-        intensity={focused ? 0.95 : 1.25}
-        color="#f5e6d2"
+        position={[5.2, 1.2, -2.4]}
+        intensity={focused ? 1.15 : 1.4}
+        color="#f6e7d4"
       />
 
-      {/* Subtle warm lower bounce so bottom scuffs & glossy bevels read clearly */}
+      {/* Subtle warm under-fill catching worn bottom scuffs & VCR front bevels */}
       <directionalLight
-        position={[0, -3.2, 3.8]}
-        intensity={0.55}
+        position={[0, -3.0, 4.2]}
+        intensity={0.62}
         color="#efe4d4"
       />
 
-      {/* Lightweight baked 1-frame procedural softbox environment */}
-      <Environment resolution={128} frames={1} environmentIntensity={focused ? 0.82 : 0.92}>
+      {/* Baked 1-frame PMREM reflection strips for sharp clearcoat highlights on every case */}
+      <Environment resolution={256} frames={1} environmentIntensity={envLevel}>
+        {/* Primary overhead strip */}
         <Lightformer
           form="rect"
-          intensity={3.0}
+          intensity={3.6}
           color="#ffffff"
-          scale={[10, 2.2, 1]}
-          position={[0, 5.5, 3.5]}
+          scale={[12, 1.4, 1]}
+          position={[0, 5.2, 3.2]}
           rotation={[-Math.PI / 2.6, 0, 0]}
         />
+        {/* Diagonal right specular strip (glints across angled wave cases!) */}
         <Lightformer
           form="rect"
-          intensity={2.6}
-          color="#fff4e6"
-          scale={[2.2, 9, 1]}
-          position={[6.2, 0.8, 2.8]}
-          rotation={[0, -Math.PI / 2.2, 0]}
+          intensity={3.2}
+          color="#fff4e4"
+          scale={[1.4, 10, 1]}
+          position={[6.0, 0.8, 3.0]}
+          rotation={[0, -Math.PI / 2.25, 0.18]}
         />
+        {/* Cool left studio strip */}
         <Lightformer
           form="rect"
-          intensity={2.2}
+          intensity={2.8}
           color="#c8ddff"
-          scale={[2.2, 9, 1]}
-          position={[-6.2, 1.2, -1.8]}
-          rotation={[0, Math.PI / 2.1, 0]}
+          scale={[1.5, 10, 1]}
+          position={[-6.0, 1.1, -1.6]}
+          rotation={[0, Math.PI / 2.1, -0.12]}
         />
+        {/* Tight front rim bar */}
         <Lightformer
           form="rect"
-          intensity={0.9}
-          color="#d8d2c6"
-          scale={[12, 3, 1]}
+          intensity={2.1}
+          color="#f4f2ec"
+          scale={[6, 0.7, 1]}
+          position={[1.5, 2.2, 6.5]}
+          rotation={[0, Math.PI, 0]}
+        />
+        {/* Subtle low reflection bounce */}
+        <Lightformer
+          form="rect"
+          intensity={0.85}
+          color="#ded8cd"
+          scale={[14, 2.4, 1]}
           position={[0, -4.5, 2.5]}
           rotation={[Math.PI / 2.2, 0, 0]}
         />

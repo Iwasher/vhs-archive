@@ -1,7 +1,7 @@
 {
   "name": "vhs-archive",
   "productName": "VHS Archive",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "3D Interactive VHS Archive & Local File Manager",
   "main": "dist-electron/main.js",
   "author": "VHS Archive Studio",
@@ -23,6 +23,7 @@
     "@react-three/drei": "^9.114.3",
     "@react-three/fiber": "^8.17.10",
     "gsap": "^3.12.5",
+    "jszip": "^3.10.2",
     "lucide-react": "^0.460.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

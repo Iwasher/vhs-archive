@@ -15,6 +15,7 @@ import {
   saveDatabase,
   showInFolder,
 } from './utils/storageBridge';
+import { importZipPack } from './utils/zipPack';
 import { invalidateEntryTextures } from './utils/textureCache';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Header } from './components/ui/Header';
@@ -24,7 +25,7 @@ import { FocusOverlay } from './components/ui/FocusOverlay';
 import { AddEditModal } from './components/ui/AddEditModal';
 import { SettingsModal } from './components/ui/SettingsModal';
 import { LibraryDrawer } from './components/ui/LibraryDrawer';
-import { ArchiveStage } from './components/three/ArchiveStage';
+import { ArchiveStage, type VcrPhase } from './components/three/ArchiveStage';
 
 interface ToastState {
   message: string;
@@ -36,14 +37,15 @@ const ArchiveApp: React.FC = () => {
   const [hydrated, setHydrated] = useState(false);
 
   const [activeCategory, setActiveCategory] = useState<string>('ALL');
-  const [activeIndex, setActiveIndex] = useState<number>(3); // Start on Throne of Blood hero tape
+  const [activeIndex, setActiveIndex] = useState<number>(3);
 
-  // Seamless Focus Mode state (0 = closed, 1 = lid/flap open, 2 = tape extracted)
+  // Focus Mode state
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [focusStep, setFocusStep] = useState<0 | 1 | 2>(0);
   const [zoomZone, setZoomZone] = useState<TextZoomZone | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
-  const [isPlaying, setIsPlaying] = useState(false);
+  const [vcrPhase, setVcrPhase] = useState<VcrPhase>('idle');
+  const vcrTimersRef = useRef<number[]>([]);
 
   // Modals
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -54,16 +56,20 @@ const ArchiveApp: React.FC = () => {
   const [toast, setToast] = useState<ToastState | null>(null);
   const calloutAnchorRef = useRef<HTMLDivElement | null>(null);
 
+  const clearVcrTimers = useCallback(() => {
+    for (const id of vcrTimersRef.current) window.clearTimeout(id);
+    vcrTimersRef.current = [];
+  }, []);
+
   const notify = useCallback((message: string, tone: 'info' | 'error' = 'info') => {
     setToast({ message, tone });
     window.setTimeout(() => {
       setToast((prev) => (prev?.message === message ? null : prev));
-    }, 3400);
+    }, 3600);
   }, []);
 
   useEffect(() => {
     void loadDatabase().then((loaded) => {
-      // Backfill new settings defaults seamlessly for existing v1 databases
       const mergedSettings: ArchiveSettings = {
         ...createInitialDatabase().settings,
         ...loaded.settings,
@@ -75,7 +81,8 @@ const ArchiveApp: React.FC = () => {
       else setActiveIndex(Math.floor(loaded.entries.length / 2));
       setHydrated(true);
     });
-  }, []);
+    return () => clearVcrTimers();
+  }, [clearVcrTimers]);
 
   const persistDb = useCallback(async (next: ArchiveDatabase) => {
     setDb(next);
@@ -85,11 +92,10 @@ const ArchiveApp: React.FC = () => {
   const viewMode: ShelfViewMode = db.settings.shelfViewMode || 'wave';
 
   const handleChangeViewMode = (mode: ShelfViewMode) => {
-    const next: ArchiveDatabase = {
+    void persistDb({
       ...db,
       settings: { ...db.settings, shelfViewMode: mode },
-    };
-    void persistDb(next);
+    });
   };
 
   const filteredEntries = useMemo(() => {
@@ -113,24 +119,66 @@ const ArchiveApp: React.FC = () => {
     setActiveIndex(list.length > 2 ? Math.floor(list.length / 2) : 0);
   };
 
-  const enterFocus = useCallback((entry: VhsEntry) => {
-    setFocusedId(entry.id);
-    setFocusStep(0);
-    setZoomZone(null);
-    setInfoOpen(false);
-    setIsPlaying(false);
-  }, []);
+  const enterFocus = useCallback(
+    (entry: VhsEntry) => {
+      clearVcrTimers();
+      setFocusedId(entry.id);
+      setFocusStep(0);
+      setZoomZone(null);
+      setInfoOpen(false);
+      setVcrPhase('idle');
+    },
+    [clearVcrTimers]
+  );
 
   const exitFocus = useCallback(() => {
+    clearVcrTimers();
     setFocusedId(null);
     setFocusStep(0);
     setZoomZone(null);
     setInfoOpen(false);
-    setIsPlaying(false);
-  }, []);
+    setVcrPhase('idle');
+  }, [clearVcrTimers]);
 
-  // Direct-click progression: Click 1 opens lid/flap, Click 2 slides tape out
+  // Choreographed 3D VCR insertion sequence
+  const handlePlayInVcr = useCallback(() => {
+    if (!focusedEntry || vcrPhase !== 'idle') return;
+    clearVcrTimers();
+    setInfoOpen(false);
+    setZoomZone(null);
+    setFocusStep(1);
+    setVcrPhase('eject');
+
+    const t1 = window.setTimeout(() => setVcrPhase('align'), 650);
+    const t2 = window.setTimeout(() => setVcrPhase('insert'), 1380);
+    const t3 = window.setTimeout(() => {
+      setVcrPhase('playing');
+      if (focusedEntry.localPath) {
+        void openLocalPath(focusedEntry.localPath).then((res) => {
+          if (!res.ok) notify(res.error || 'Could not launch linked file', 'error');
+          else notify(`Playing ${focusedEntry.title}`);
+        });
+      } else {
+        notify(`Loaded "${focusedEntry.title}" into VCR`);
+      }
+    }, 2160);
+
+    vcrTimersRef.current = [t1, t2, t3];
+  }, [focusedEntry, vcrPhase, clearVcrTimers, notify]);
+
+  const handleEjectVcr = useCallback(() => {
+    clearVcrTimers();
+    setVcrPhase('align');
+    const t1 = window.setTimeout(() => setVcrPhase('eject'), 520);
+    const t2 = window.setTimeout(() => {
+      setVcrPhase('idle');
+      setFocusStep(1);
+    }, 1150);
+    vcrTimersRef.current = [t1, t2];
+  }, [clearVcrTimers]);
+
   const handleDirectCaseClick = useCallback(() => {
+    if (vcrPhase !== 'idle') return;
     if (zoomZone) {
       setZoomZone(null);
       return;
@@ -140,10 +188,10 @@ const ArchiveApp: React.FC = () => {
       if (step === 1) return 2;
       return 1;
     });
-  }, [zoomZone]);
+  }, [zoomZone, vcrPhase]);
 
-  // Direct-click on cassette: slides out when open, re-inserts when already out
   const handleDirectCassetteClick = useCallback(() => {
+    if (vcrPhase !== 'idle') return;
     if (zoomZone) {
       setZoomZone(null);
       return;
@@ -153,9 +201,8 @@ const ArchiveApp: React.FC = () => {
       if (step === 1) return 2;
       return 1;
     });
-  }, [zoomZone]);
+  }, [zoomZone, vcrPhase]);
 
-  // Click-to-zoom text regions; clicking the same zone zooms back out
   const handleTextZoneClick = useCallback((zone: TextZoomZone) => {
     setInfoOpen(false);
     setZoomZone((prev) => (prev === zone ? null : zone));
@@ -166,9 +213,10 @@ const ArchiveApp: React.FC = () => {
     else if (infoOpen) setInfoOpen(false);
   }, [zoomZone, infoOpen]);
 
-  // Clean reversible step-back (Right-click or Esc)
   const handleStepBack = useCallback(() => {
-    if (infoOpen) {
+    if (vcrPhase === 'playing') {
+      handleEjectVcr();
+    } else if (infoOpen) {
       setInfoOpen(false);
     } else if (zoomZone) {
       setZoomZone(null);
@@ -179,7 +227,7 @@ const ArchiveApp: React.FC = () => {
     } else if (focusedId) {
       exitFocus();
     }
-  }, [infoOpen, zoomZone, focusStep, focusedId, exitFocus]);
+  }, [vcrPhase, handleEjectVcr, infoOpen, zoomZone, focusStep, focusedId, exitFocus]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -272,22 +320,27 @@ const ArchiveApp: React.FC = () => {
     }
   };
 
-  const handleLaunchEntry = async () => {
-    if (!focusedEntry) return;
-    if (!focusedEntry.localPath) {
-      setEditingEntry(focusedEntry);
-      setEditorOpen(true);
-      return;
+  const handleImportZip = async (file: File) => {
+    notify(`Importing ${file.name}…`);
+    const res = await importZipPack(file, db);
+    if (res.ok && res.database) {
+      for (const e of res.database.entries) invalidateEntryTextures(e.id);
+      await persistDb(res.database);
+      setActiveCategory('ALL');
+      if (res.addedCount > 0) {
+        setActiveIndex(res.database.entries.length - 1);
+      }
+      setSettingsOpen(false);
+      notify(`Zip imported: ${res.addedCount} added, ${res.updatedCount} updated`);
+    } else {
+      notify(res.error || 'Zip import failed', 'error');
     }
-    if (db.settings.enablePlayAnimation && focusedEntry.playAnimation) {
-      setFocusStep(2);
-      setIsPlaying(true);
-      await new Promise((r) => window.setTimeout(r, 700));
-    }
+  };
+
+  const handleLaunchFile = async () => {
+    if (!focusedEntry?.localPath) return;
     const res = await openLocalPath(focusedEntry.localPath);
-    if (!res.ok) notify(res.error || 'Could not open linked local path', 'error');
-    else notify(`Launched ${focusedEntry.title}`);
-    setIsPlaying(false);
+    if (!res.ok) notify(res.error || 'Could not open linked file', 'error');
   };
 
   const handleShowInFolder = async () => {
@@ -299,7 +352,6 @@ const ArchiveApp: React.FC = () => {
   return (
     <ErrorBoundary>
       <div className="oled-canvas relative h-screen w-screen overflow-hidden bg-[#000000] text-white">
-        {/* Single unified OLED-black 3D stage (seamlessly transitions Browse <-> Focus!) */}
         {hydrated && filteredEntries.length > 0 ? (
           <ArchiveStage
             entries={filteredEntries}
@@ -310,7 +362,7 @@ const ArchiveApp: React.FC = () => {
             focusedId={focusedId}
             focusStep={focusStep}
             zoomZone={zoomZone}
-            isPlaying={isPlaying}
+            vcrPhase={vcrPhase}
             calloutAnchorRef={calloutAnchorRef}
             onActiveIndexChange={setActiveIndex}
             onEnterFocus={enterFocus}
@@ -336,7 +388,6 @@ const ArchiveApp: React.FC = () => {
           </div>
         ) : null}
 
-        {/* ======================== BROWSE HUD (OLED Wave / Shelf) ======================== */}
         {!focusedEntry && (
           <>
             <Header
@@ -376,16 +427,18 @@ const ArchiveApp: React.FC = () => {
           </>
         )}
 
-        {/* ======================== FOCUS MODE OVERLAY (Zero clutter, Logo Decal) ======================== */}
         {focusedEntry && (
           <FocusOverlay
             entry={focusedEntry}
             focusStep={focusStep}
             zoomZone={zoomZone}
+            vcrPhase={vcrPhase}
             infoOpen={infoOpen}
             onToggleInfo={() => setInfoOpen((o) => !o)}
+            onPlayVcr={handlePlayInVcr}
+            onEjectVcr={handleEjectVcr}
             onBack={exitFocus}
-            onLaunchFile={() => void handleLaunchEntry()}
+            onLaunchFile={() => void handleLaunchFile()}
             onShowInFolder={() => void handleShowInFolder()}
             onEdit={() => {
               setEditingEntry(focusedEntry);
@@ -395,7 +448,6 @@ const ArchiveApp: React.FC = () => {
           />
         )}
 
-        {/* ======================== MODALS & DRAWERS ======================== */}
         <AddEditModal
           open={editorOpen}
           initialEntry={editingEntry}
@@ -416,6 +468,7 @@ const ArchiveApp: React.FC = () => {
           onSave={handleSaveSettings}
           onExport={handleExport}
           onImport={handleImport}
+          onImportZip={handleImportZip}
         />
 
         <LibraryDrawer
