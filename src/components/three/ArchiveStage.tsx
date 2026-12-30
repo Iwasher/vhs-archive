@@ -47,15 +47,15 @@ const DEFAULT_BROWSE_TARGET: [number, number, number] = [0, -0.04, 0];
 const FOCUS_CAM_CLOSED: [number, number, number] = [0.22, 0.10, 4.35];
 const FOCUS_TARGET_CLOSED: [number, number, number] = [0, 0, 0];
 
-// Camera locks smoothly straight onto the bare VHS cassette centered at [0, 0, 0]
-const FOCUS_CAM_BARE_TAPE: [number, number, number] = [0.2, 0.04, 4.36];
+// Camera frames the horizontal bare VHS cassette dead-center matching the reference photo
+const FOCUS_CAM_BARE_TAPE: [number, number, number] = [0.12, 0.08, 3.05];
 const FOCUS_TARGET_BARE_TAPE: [number, number, number] = [0, 0, 0];
 
 // Sharp VC-779E playback stage showcase framing
 const VCR_CAM: [number, number, number] = [0.16, 0.28, 5.55];
 const VCR_TARGET: [number, number, number] = [0, -0.58, 0.18];
 
-// Text zoom views updated for centered bare tape at [0,0,0]
+// Text zoom views updated for centered horizontal bare tape at [0,0,0]
 const TEXT_ZONE_VIEWS: Record<
   TextZoomZone,
   { pos: [number, number, number]; target: [number, number, number] }
@@ -65,8 +65,8 @@ const TEXT_ZONE_VIEWS: Record<
   backSynopsis: { pos: [0.0, 0.05, -2.05], target: [0, 0.02, -0.12] },
   backCredits: { pos: [0.0, -0.62, -1.92], target: [0, -0.62, -0.12] },
   spineText: { pos: [-2.18, 0.02, 0.22], target: [-0.52, 0.0, 0] },
-  cassetteLabel: { pos: [0.04, 0.02, 1.65], target: [0, 0, 0.1] },
-  cassetteEdge: { pos: [1.55, 0.02, 0.42], target: [0.46, 0, 0.02] },
+  cassetteLabel: { pos: [0.0, 0.0, 1.5], target: [0, -0.02, 0.08] },
+  cassetteEdge: { pos: [0.0, -1.25, 0.85], target: [0, -0.45, 0] },
 };
 
 // Cohesive sweeping wave pitch with clean clearance so angled boxes never clip each other

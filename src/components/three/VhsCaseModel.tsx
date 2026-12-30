@@ -68,6 +68,7 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
 
   // Refs to outer artwork materials so hover-dimming lerps at 60fps with ZERO React re-renders!
   const artMatsRef = useRef<THREE.MeshPhysicalMaterial[]>([]);
+  const prevBoxExitedRef = useRef(false);
   const currentTint = useRef(new THREE.Color('#ffffff'));
   const targetTintColor = useMemo(() => new THREE.Color(), []);
 
@@ -232,90 +233,130 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
       }
     }
 
-    // 4. Case shell slides COMPLETELY out of frame once cassette is unboxed or during VCR play!
+    // 4. Sleeve slides CLEANLY straight down off the cassette (X stays 0 until completely clear — ZERO wall clipping!)
+    //    Guard with prevBoxExitedRef so eject -> align -> insert -> playing never restarts or flashes the sleeve!
     if (caseShellRef.current) {
       const boxExited = tapeExtract > 0.5 || isVcrActive;
-      const targetX = boxExited ? -6.6 : 0;
-      const targetY = boxExited ? -0.45 : 0;
-      const targetZ = boxExited ? -1.4 : 0;
-      const targetRotY = boxExited ? 0.42 : 0;
-      const targetRotZ = boxExited ? 0.22 : 0;
+      const changed = boxExited !== prevBoxExitedRef.current;
+      prevBoxExitedRef.current = boxExited;
       if (useGsap) {
-        gsap.to(caseShellRef.current.position, {
-          x: targetX,
-          y: targetY,
-          z: targetZ,
-          duration: boxExited ? 0.72 : 0.64,
-          ease: boxExited ? 'power3.in' : 'power3.out',
-          overwrite: 'auto',
-          onComplete: () => {
-            if (caseShellRef.current) {
-              caseShellRef.current.visible = !boxExited;
-            }
-          },
-        });
-        if (!boxExited) {
+        if (boxExited && changed) {
           caseShellRef.current.visible = true;
+          const tl = gsap.timeline({
+            overwrite: 'auto',
+            onComplete: () => {
+              if (caseShellRef.current && prevBoxExitedRef.current) {
+                caseShellRef.current.visible = false;
+              }
+            },
+          });
+          // First drop sleeve straight down along Y so cassette clears the open top cleanly with ZERO side clipping!
+          tl.to(caseShellRef.current.position, {
+            x: 0,
+            y: isClamshell ? -0.35 : -2.15,
+            z: isClamshell ? -0.35 : 0,
+            duration: isClamshell ? 0.25 : 0.44,
+            ease: 'power2.inOut',
+          }).to(caseShellRef.current.position, {
+            x: 0,
+            y: -4.8,
+            z: -0.6,
+            duration: 0.42,
+            ease: 'power3.in',
+          });
+          gsap.to(caseShellRef.current.rotation, {
+            x: 0.14,
+            y: 0,
+            z: 0,
+            duration: 0.5,
+            delay: 0.34,
+            ease: 'power2.in',
+            overwrite: 'auto',
+          });
+        } else if (!boxExited && changed) {
+          // Put sleeve cleanly straight back UP onto the vertical cassette!
+          caseShellRef.current.visible = true;
+          gsap.to(caseShellRef.current.position, {
+            x: 0,
+            y: 0,
+            z: 0,
+            duration: 0.62,
+            ease: 'power3.out',
+            overwrite: 'auto',
+          });
+          gsap.to(caseShellRef.current.rotation, {
+            x: 0,
+            y: 0,
+            z: 0,
+            duration: 0.48,
+            ease: 'power3.out',
+            overwrite: 'auto',
+          });
         }
-        gsap.to(caseShellRef.current.rotation, {
-          y: targetRotY,
-          z: targetRotZ,
-          duration: 0.68,
-          ease: 'power3.inOut',
-          overwrite: 'auto',
-        });
       } else {
         caseShellRef.current.visible = !boxExited;
-        caseShellRef.current.position.set(targetX, targetY, targetZ);
-        caseShellRef.current.rotation.set(0, targetRotY, targetRotZ);
+        caseShellRef.current.position.set(0, boxExited ? -4.8 : 0, 0);
+        caseShellRef.current.rotation.set(0, 0, 0);
       }
     }
 
-    // 5. Cassette: slides straight UP out the TOP of the box, centers bare at [0,0,0], or loads into Sharp VC-779E!
+    // 5. Cassette: slides cleanly straight UP out the top, flips flat horizontal like photo when unboxed,
+    //    and inserts dust-flap-first (-Z) with spine label facing viewer (+Z) inside Sharp VC-779E!
     if (cassetteRef.current) {
       if (vcrPhase !== 'playing') {
         cassetteRef.current.visible = true;
       }
       if (vcrPhase === 'eject') {
-        gsap.to(cassetteRef.current.position, {
+        // Pull straight UP cleanly out of sleeve first (zero X clipping!), then lift above VCR deck
+        const tl = gsap.timeline({ overwrite: 'auto' });
+        tl.to(cassetteRef.current.position, {
+          x: 0,
+          y: 0.92,
+          z: 0.12,
+          duration: 0.34,
+          ease: 'power2.out',
+        }).to(cassetteRef.current.position, {
           x: -0.74,
-          y: 1.55,
-          z: 0.65,
-          duration: 0.58,
+          y: 0.72,
+          z: 1.15,
+          duration: 0.4,
           ease: 'power3.out',
-          overwrite: 'auto',
         });
         gsap.to(cassetteRef.current.rotation, {
           x: 0,
           y: 0,
-          z: 0,
-          duration: 0.48,
+          z: -Math.PI / 2,
+          duration: 0.56,
+          delay: 0.14,
+          ease: 'power3.out',
           overwrite: 'auto',
         });
       } else if (vcrPhase === 'align') {
-        // Flip cassette flat horizontally right in front of Sharp VC-779E tinted door ([-0.74, -0.59, 0.805])
+        // Lay flat HORIZONTALLY right in front of Sharp VC-779E door ([-0.74, -0.59, 0.805]):
+        // Dust flap ("Insert this side into recorder ▲") points straight into slot (-Z)!
+        // Spine edge label faces viewer (+Z)! Reels & center sticker face UP (+Y)!
         gsap.to(cassetteRef.current.position, {
           x: -0.74,
           y: -0.59,
-          z: 1.92,
-          duration: 0.65,
+          z: 1.48,
+          duration: 0.62,
           ease: 'power3.inOut',
           overwrite: 'auto',
         });
         gsap.to(cassetteRef.current.rotation, {
           x: -Math.PI / 2,
           y: 0,
-          z: 0,
-          duration: 0.65,
+          z: -Math.PI / 2,
+          duration: 0.62,
           ease: 'power3.inOut',
           overwrite: 'auto',
         });
       } else if (vcrPhase === 'insert' || vcrPhase === 'playing') {
-        // Slide cleanly DEEP inside the Sharp VC-779E loading cavity (front edge clears smoked door at z=0.805!)
+        // Slide straight into the Sharp VC-779E loading cavity (front spine clears smoked door at z=0.805!)
         gsap.to(cassetteRef.current.position, {
           x: -0.74,
-          y: -0.60,
-          z: -0.82,
+          y: -0.59,
+          z: -0.18,
           duration: 0.72,
           ease: 'power2.inOut',
           overwrite: 'auto',
@@ -328,17 +369,17 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
         gsap.to(cassetteRef.current.rotation, {
           x: -Math.PI / 2,
           y: 0,
-          z: 0,
-          duration: 0.5,
+          z: -Math.PI / 2,
+          duration: 0.45,
           overwrite: 'auto',
         });
       } else if (tapeExtract > 0.01) {
-        // Unboxed: pull straight UP briefly while box slides away, settling bare tape dead-center at [0,0,0]!
+        // Unboxed: pull straight UP clear of sleeve, then smoothly rotate horizontal dead-center [0,0,0] matching photo!
         const tl = gsap.timeline({ overwrite: 'auto' });
         tl.to(cassetteRef.current.position, {
           x: 0,
-          y: 0.88,
-          z: 0.25,
+          y: 0.42,
+          z: 0.14,
           duration: 0.34,
           ease: 'power2.out',
         }).to(cassetteRef.current.position, {
@@ -351,24 +392,25 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
         gsap.to(cassetteRef.current.rotation, {
           x: 0,
           y: 0,
-          z: 0,
-          duration: 0.6,
-          ease: 'power3.out',
+          z: -Math.PI / 2,
+          duration: 0.62,
+          delay: 0.22,
+          ease: 'power3.inOut',
           overwrite: 'auto',
         });
       } else {
-        // Closed (0) OR Top-flap open with cassette peeking UP out of top (+Y)!
+        // Closed (0) OR Top-flap open with cassette peeking straight UP out of top (+Y)!
         const peekY = Math.max(
-          entry.caseStyle === 'slipcase' ? openProgress * 0.48 : openProgress * 0.16,
+          entry.caseStyle === 'slipcase' ? openProgress * 0.48 : openProgress * 0.14,
           shelfPeek * 0.28
         );
-        const peekZ = isClamshell && openProgress > 0.4 ? 0.06 : isRigid && openProgress > 0.3 ? 0.08 : 0;
+        const peekZ = isClamshell && openProgress > 0.4 ? 0.08 : isRigid && openProgress > 0.3 ? 0.08 : 0;
         if (useGsap) {
           gsap.to(cassetteRef.current.position, {
             x: 0,
             y: peekY,
             z: peekZ,
-            duration: 0.65,
+            duration: 0.62,
             ease: 'power3.out',
             overwrite: 'auto',
           });
@@ -376,7 +418,8 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
             x: 0,
             y: 0,
             z: 0,
-            duration: 0.55,
+            duration: 0.48,
+            ease: 'power3.out',
             overwrite: 'auto',
           });
         } else {

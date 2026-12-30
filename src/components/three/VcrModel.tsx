@@ -592,7 +592,7 @@ export const VcrModel: React.FC<VcrModelProps> = ({
 
       {/* Dark recessed cassette slot cavity (interior depth visible behind glass flap!) */}
       <mesh position={[-0.74, 0.23, 0.432]}>
-        <boxGeometry args={[1.82, 0.29, 0.06]} />
+        <boxGeometry args={[1.90, 0.29, 0.06]} />
         <meshStandardMaterial color="#060608" roughness={0.96} />
       </mesh>
 
@@ -600,7 +600,7 @@ export const VcrModel: React.FC<VcrModelProps> = ({
       <group ref={doorRef} position={[-0.74, 0.37, 0.455]}>
         <group position={[0, -0.14, 0]}>
           <mesh>
-            <boxGeometry args={[1.80, 0.27, 0.022]} />
+            <boxGeometry args={[1.88, 0.27, 0.022]} />
             <meshPhysicalMaterial
               map={flapTex}
               transparent
