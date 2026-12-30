@@ -8,9 +8,9 @@ A standalone Windows desktop application (Electron + React + Three.js + GSAP) in
 
 Go to the **[Releases](https://github.com/Iwasher/vhs-archive/releases)** page and grab the latest release:
 
-- **`VHS Archive-1.0.0-Portable-x64.exe`** — Standalone portable app (double-click to run, no install required).
-- **`VHS Archive-1.0.0-x64-nsis.exe`** — Full Windows installer with Start Menu & desktop shortcuts.
-- **`vhs-archive-source.zip`** — Clean source archive if you want to run or modify it locally.
+- **`VHS-Archive-1.0.0-x64-Portable.exe`** — Standalone portable app (double-click to run, no install required).
+- **`VHS-Archive-1.0.0-x64-Setup.exe`** — Full Windows installer with Start Menu & desktop shortcuts.
+- **Source code (`zip` / `tar.gz`)** — Full source archive if you want to run or modify it locally.
 
 > **Note on Windows SmartScreen:** Because release builds are unsigned, Windows may display *"Windows protected your PC"* on first launch. Click **More info → Run anyway** if you trust the build, or build it yourself from source below.
 

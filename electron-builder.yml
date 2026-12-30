@@ -17,9 +17,9 @@ win:
     - target: portable
       arch:
         - x64
-  artifactName: "${productName}-${version}-${arch}-${target}.${ext}"
   signAndEditExecutable: true
 nsis:
+  artifactName: "VHS-Archive-${version}-${arch}-Setup.${ext}"
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
@@ -28,4 +28,4 @@ nsis:
   shortcutName: VHS Archive
   uninstallDisplayName: VHS Archive
 portable:
-  artifactName: "${productName}-${version}-Portable-${arch}.${ext}"
+  artifactName: "VHS-Archive-${version}-${arch}-Portable.${ext}"
