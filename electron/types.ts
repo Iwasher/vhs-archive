@@ -1,5 +1,7 @@
 export type CaseStyle = 'slipcase' | 'clamshell' | 'rigid_box';
 
+export type ShelfViewMode = 'wave' | 'shelf';
+
 export type TextureSlot =
   | 'frontCover'
   | 'backCover'
@@ -36,7 +38,18 @@ export interface VhsEntry {
   studio?: string;
   catalogNumber?: string;
   rating?: string;
+  /** Printed physical synopsis rendered on the back of the VHS sleeve */
   description: string;
+  /** Separate editorial description displayed inside the Focus Mode logo overlay */
+  appDescription?: string;
+  /** IMDb rating badge shown inside the Focus Mode logo overlay */
+  imdbScore?: string;
+  /** Optional trailer video URL (YouTube/Vimeo/direct mp4) or local file path — lazy-loaded on play */
+  trailerUrl?: string;
+  /** Optional transparent PNG/SVG title logo decal shown opposite the VHS in Focus Mode */
+  logoDecalUrl?: string;
+  /** Short technical callout tagline shown in the floating Wave label */
+  calloutNote?: string;
   caseStyle: CaseStyle;
   palette: VhsPalette;
   textures: VhsTextures;
@@ -57,6 +70,7 @@ export interface ArchiveSettings {
   footerRightText: string;
   categories: string[];
   defaultCaseStyle: CaseStyle;
+  shelfViewMode?: ShelfViewMode;
   enableParallax: boolean;
   enablePlayAnimation: boolean;
   wearLevel: number;

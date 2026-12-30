@@ -6,7 +6,7 @@ import type {
   SaveAssetResult,
 } from '../types/vhs';
 
-const LOCAL_STORAGE_KEY = 'vhs_archive_db_v1';
+const LOCAL_STORAGE_KEY = 'vhs_archive_db_v2';
 
 export const isElectronEnv = (): boolean => Boolean(window.vhsApi?.isElectron);
 

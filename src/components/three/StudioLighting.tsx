@@ -1,85 +1,84 @@
 import React from 'react';
-import { ContactShadows, Environment, Lightformer } from '@react-three/drei';
+import { Environment, Lightformer } from '@react-three/drei';
 
 interface StudioLightingProps {
-  mode: 'shelf' | 'inspect';
+  focused: boolean;
 }
 
-export const StudioLighting: React.FC<StudioLightingProps> = ({ mode }) => {
+/**
+ * Lightweight OLED-black studio lighting rig:
+ * - Zero post-processing passes, zero fog wash, pure #000000 void
+ * - Low-cost procedural PMREM Lightformers for crisp specular edge reflections
+ * - Subtle rim light separating matte cardboard and glossy clamshell edges from black
+ */
+export const StudioLighting: React.FC<StudioLightingProps> = ({ focused }) => {
   return (
     <>
-      <ambientLight intensity={mode === 'inspect' ? 0.34 : 0.42} color="#f5f1e8" />
+      <ambientLight intensity={focused ? 0.34 : 0.42} color="#f5f1e8" />
 
-      {/* Primary overhead studio softbox key light */}
+      {/* Crisp overhead studio softbox key */}
       <directionalLight
-        position={[3.6, 5.2, 5.8]}
-        intensity={mode === 'inspect' ? 1.55 : 1.35}
-        color="#fff6ea"
-        castShadow
-        shadow-mapSize={[1024, 1024]}
-        shadow-bias={-0.0004}
-        shadow-normalBias={0.025}
+        position={[3.8, 5.4, 5.6]}
+        intensity={focused ? 1.85 : 1.75}
+        color="#fff8ee"
       />
 
-      {/* Cool rim light for crisp silhouette separation on matte dark backdrop */}
+      {/* Strong cool specular rim light along case silhouettes so edges pop off #000000 */}
       <directionalLight
-        position={[-4.5, 2.8, -4.2]}
-        intensity={mode === 'inspect' ? 1.15 : 0.85}
-        color="#cfe0ff"
+        position={[-4.8, 3.2, -3.6]}
+        intensity={focused ? 1.65 : 1.5}
+        color="#dce8ff"
       />
 
-      {/* Warm lower fill to read fine print on spines & bottom labels */}
+      {/* Right-edge rim kicker for angled wave carousel highlights */}
       <directionalLight
-        position={[0.5, -2.5, 4.0]}
-        intensity={0.42}
-        color="#f7e6d2"
+        position={[5.2, 0.8, -2.5]}
+        intensity={focused ? 0.95 : 1.25}
+        color="#f5e6d2"
       />
 
-      {/* Procedural studio softbox HDRI environment (zero external files needed) */}
-      <Environment resolution={256} frames={1} environmentIntensity={mode === 'inspect' ? 0.72 : 0.52}>
+      {/* Subtle warm lower bounce so bottom scuffs & glossy bevels read clearly */}
+      <directionalLight
+        position={[0, -3.2, 3.8]}
+        intensity={0.55}
+        color="#efe4d4"
+      />
+
+      {/* Lightweight baked 1-frame procedural softbox environment */}
+      <Environment resolution={128} frames={1} environmentIntensity={focused ? 0.82 : 0.92}>
+        <Lightformer
+          form="rect"
+          intensity={3.0}
+          color="#ffffff"
+          scale={[10, 2.2, 1]}
+          position={[0, 5.5, 3.5]}
+          rotation={[-Math.PI / 2.6, 0, 0]}
+        />
+        <Lightformer
+          form="rect"
+          intensity={2.6}
+          color="#fff4e6"
+          scale={[2.2, 9, 1]}
+          position={[6.2, 0.8, 2.8]}
+          rotation={[0, -Math.PI / 2.2, 0]}
+        />
         <Lightformer
           form="rect"
           intensity={2.2}
-          color="#fff7ec"
-          scale={[8, 4, 1]}
-          position={[0, 5, 4]}
-          rotation={[-Math.PI / 3, 0, 0]}
+          color="#c8ddff"
+          scale={[2.2, 9, 1]}
+          position={[-6.2, 1.2, -1.8]}
+          rotation={[0, Math.PI / 2.1, 0]}
         />
         <Lightformer
           form="rect"
-          intensity={1.8}
-          color="#ffffff"
-          scale={[3, 8, 1]}
-          position={[6, 1, 3]}
-          rotation={[0, -Math.PI / 2.4, 0]}
-        />
-        <Lightformer
-          form="rect"
-          intensity={1.1}
-          color="#b9d4ff"
-          scale={[3, 7, 1]}
-          position={[-6, 1.5, -2]}
-          rotation={[0, Math.PI / 2.2, 0]}
-        />
-        <Lightformer
-          form="ring"
           intensity={0.9}
-          color="#f7ece0"
-          scale={[5, 5, 1]}
-          position={[0, -4, 1]}
-          rotation={[-Math.PI / 2, 0, 0]}
+          color="#d8d2c6"
+          scale={[12, 3, 1]}
+          position={[0, -4.5, 2.5]}
+          rotation={[Math.PI / 2.2, 0, 0]}
         />
       </Environment>
-
-      {/* Soft grounded studio shadow catcher */}
-      <ContactShadows
-        position={[0, mode === 'inspect' ? -1.16 : -1.14, 0]}
-        opacity={mode === 'inspect' ? 0.52 : 0.44}
-        scale={mode === 'inspect' ? 7.5 : 14}
-        blur={2.4}
-        far={4.2}
-        color="#050505"
-      />
     </>
   );
 };

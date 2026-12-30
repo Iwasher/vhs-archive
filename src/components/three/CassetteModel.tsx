@@ -1,13 +1,15 @@
 import React, { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import type { VhsEntry } from '../../types/vhs';
-import { getVhsSlotTexture } from '../../utils/textureCache';
+import type { TextZoomZone, VhsEntry } from '../../types/vhs';
+import { getBumpMap, getRoughnessMap, getVhsSlotTexture } from '../../utils/textureCache';
 
 interface CassetteModelProps {
   entry: VhsEntry;
   spinReels?: boolean;
-  onClick?: (e: THREE.Event) => void;
+  interactiveZones?: boolean;
+  onCassetteClick?: () => void;
+  onTextZoneClick?: (zone: TextZoomZone) => void;
 }
 
 export const CASSETTE_W = 0.96;
@@ -33,12 +35,10 @@ const SpoolAssembly: React.FC<{
   return (
     <group position={position} rotation={[Math.PI / 2, 0, 0]}>
       <group ref={spinRef}>
-        {/* Wound magnetic oxide tape pancake */}
         <mesh>
           <cylinderGeometry args={[tapeRadius, tapeRadius, 0.01, 40]} />
           <meshStandardMaterial color="#251d18" roughness={0.32} metalness={0.36} />
         </mesh>
-        {/* Subtle concentric tape sheen ring lying flat on top of pancake */}
         <mesh position={[0, 0.0056, 0]} rotation={[-Math.PI / 2, 0, 0]}>
           <ringGeometry args={[0.148, tapeRadius - 0.006, 40]} />
           <meshStandardMaterial
@@ -48,17 +48,14 @@ const SpoolAssembly: React.FC<{
             side={THREE.DoubleSide}
           />
         </mesh>
-        {/* White molded reel flange */}
         <mesh position={[0, 0.006, 0]}>
           <cylinderGeometry args={[0.146, 0.146, 0.006, 32]} />
           <meshStandardMaterial color="#ebe7de" roughness={0.36} metalness={0.04} />
         </mesh>
-        {/* Dark recessed center drive hub */}
         <mesh position={[0, 0.0085, 0]}>
           <cylinderGeometry args={[0.072, 0.072, 0.005, 24]} />
           <meshStandardMaterial color="#1f1f22" roughness={0.58} />
         </mesh>
-        {/* Gear teeth ring inside center hub */}
         {teeth.map((angle, idx) => (
           <mesh
             key={idx}
@@ -69,7 +66,6 @@ const SpoolAssembly: React.FC<{
             <meshStandardMaterial color="#f2eee6" roughness={0.4} />
           </mesh>
         ))}
-        {/* Three classic molded flange ribs for clear spin motion */}
         {[0, (Math.PI * 2) / 3, (Math.PI * 4) / 3].map((angle, idx) => (
           <mesh
             key={`rib-${idx}`}
@@ -88,6 +84,9 @@ const SpoolAssembly: React.FC<{
 export const CassetteModel: React.FC<CassetteModelProps> = ({
   entry,
   spinReels = false,
+  interactiveZones = false,
+  onCassetteClick,
+  onTextZoneClick,
 }) => {
   const faceLabelTex = useMemo(
     () => getVhsSlotTexture(entry, 'cassetteLabel'),
@@ -99,32 +98,39 @@ export const CassetteModel: React.FC<CassetteModelProps> = ({
     [entry.id, entry.textures.cassetteSpine, entry.updatedAt, entry.title, entry.year, entry.palette.primary, entry.palette.accent]
   );
 
+  const plasticRoughness = useMemo(() => getRoughnessMap('plastic'), []);
+  const plasticBump = useMemo(() => getBumpMap('plastic'), []);
+
   const shellMat = useMemo(
     () =>
       new THREE.MeshStandardMaterial({
-        color: '#26262a',
-        roughness: 0.56,
-        metalness: 0.12,
+        color: '#28282d',
+        roughness: 0.48,
+        roughnessMap: plasticRoughness,
+        bumpMap: plasticBump,
+        bumpScale: 0.004,
+        metalness: 0.14,
       }),
-    []
+    [plasticRoughness, plasticBump]
   );
 
   const flapMat = useMemo(
     () =>
       new THREE.MeshStandardMaterial({
-        color: '#303036',
-        roughness: 0.42,
-        metalness: 0.14,
+        color: '#34343a',
+        roughness: 0.36,
+        roughnessMap: plasticRoughness,
+        metalness: 0.16,
       }),
-    []
+    [plasticRoughness]
   );
 
   const screwMat = useMemo(
     () =>
       new THREE.MeshStandardMaterial({
-        color: '#5a5a5d',
-        roughness: 0.35,
-        metalness: 0.78,
+        color: '#73737a',
+        roughness: 0.3,
+        metalness: 0.85,
       }),
     []
   );
@@ -134,43 +140,78 @@ export const CassetteModel: React.FC<CassetteModelProps> = ({
   const windowX = 0.03;
 
   return (
-    <group name={`cassette-${entry.id}`}>
-      {/* Main matte black ABS housing shell */}
-      <mesh material={shellMat} castShadow receiveShadow>
+    <group
+      name={`cassette-${entry.id}`}
+      onClick={(e) => {
+        if (onCassetteClick) {
+          e.stopPropagation();
+          onCassetteClick();
+        }
+      }}
+      onPointerOver={(e) => {
+        if (onCassetteClick) {
+          e.stopPropagation();
+          document.body.style.cursor = 'pointer';
+        }
+      }}
+      onPointerOut={() => {
+        if (onCassetteClick) {
+          document.body.style.cursor = 'default';
+        }
+      }}
+    >
+      {/* Main aged matte ABS housing shell */}
+      <mesh material={shellMat}>
         <boxGeometry args={[CASSETTE_W - 0.06, CASSETTE_H, CASSETTE_D]} />
       </mesh>
 
-      {/* Recessed matte edge grip strips on top/bottom short ends */}
+      {/* Short end edge grips */}
       {[-0.86, 0.86].map((yPos, i) => (
-        <mesh key={i} position={[0, yPos, 0]} material={flapMat} castShadow>
+        <mesh key={i} position={[0, yPos, 0]} material={flapMat}>
           <boxGeometry args={[CASSETTE_W - 0.04, 0.08, CASSETTE_D + 0.004]} />
         </mesh>
       ))}
 
-      {/* Hinged magnetic tape protective lid flap along -X edge */}
-      <mesh position={[-(CASSETTE_W / 2 - 0.02), 0, 0]} material={flapMat} castShadow>
+      {/* Hinged magnetic tape flap along -X */}
+      <mesh position={[-(CASSETTE_W / 2 - 0.02), 0, 0]} material={flapMat}>
         <boxGeometry args={[0.075, CASSETTE_H - 0.04, CASSETTE_D + 0.008]} />
       </mesh>
-      {/* Subtle metallic flap pivot hinge pins */}
       {[-0.78, 0.78].map((yPos, i) => (
-        <mesh key={i} position={[-(CASSETTE_W / 2 - 0.04), yPos, CASSETTE_D / 2 + 0.006]} rotation={[Math.PI / 2, 0, 0]}>
+        <mesh
+          key={i}
+          position={[-(CASSETTE_W / 2 - 0.04), yPos, CASSETTE_D / 2 + 0.006]}
+          rotation={[Math.PI / 2, 0, 0]}
+        >
           <cylinderGeometry args={[0.012, 0.012, 0.014, 12]} />
           <primitive object={screwMat} attach="material" />
         </mesh>
       ))}
 
       {/* Printed cassette spine / edge label along +X exposed edge */}
-      <mesh position={[CASSETTE_W / 2 - 0.029, 0, 0]} rotation={[0, Math.PI / 2, -Math.PI / 2]}>
+      <mesh
+        position={[CASSETTE_W / 2 - 0.029, 0, 0]}
+        rotation={[0, Math.PI / 2, -Math.PI / 2]}
+        onClick={(e) => {
+          if (interactiveZones && onTextZoneClick) {
+            e.stopPropagation();
+            onTextZoneClick('cassetteEdge');
+          }
+        }}
+        onPointerOver={(e) => {
+          if (interactiveZones && onTextZoneClick) {
+            e.stopPropagation();
+            document.body.style.cursor = 'zoom-in';
+          }
+        }}
+        onPointerOut={() => {
+          if (interactiveZones) document.body.style.cursor = 'default';
+        }}
+      >
         <planeGeometry args={[CASSETTE_H - 0.24, CASSETTE_D - 0.045]} />
-        <meshStandardMaterial
-          map={spineLabelTex}
-          roughness={0.78}
-          metalness={0.0}
-          color="#ffffff"
-        />
+        <meshStandardMaterial map={spineLabelTex} roughness={0.78} metalness={0.0} color="#ffffff" />
       </mesh>
 
-      {/* Grip ridges next to +X label edge */}
+      {/* Grip ridges beside +X edge label */}
       {[-0.78, -0.74, -0.7, 0.7, 0.74, 0.78].map((yPos, idx) => (
         <mesh key={idx} position={[CASSETTE_W / 2 - 0.028, yPos, 0]}>
           <boxGeometry args={[0.008, 0.016, CASSETTE_D - 0.04]} />
@@ -178,22 +219,19 @@ export const CassetteModel: React.FC<CassetteModelProps> = ({
         </mesh>
       ))}
 
-      {/* Recessed transparent viewing chambers (front +Z) */}
+      {/* Recessed transparent viewing chambers (+Z) */}
       {[windowY1, windowY2].map((wy, idx) => (
         <group key={idx} position={[windowX, wy, 0]}>
-          {/* Dark recessed window chamber floor sitting just above ABS face */}
           <mesh position={[0, 0, CASSETTE_D / 2 + 0.002]}>
             <planeGeometry args={[0.58, 0.58]} />
             <meshStandardMaterial color="#0b0b0d" roughness={0.95} />
           </mesh>
-          {/* Visible rotating white VHS spools + magnetic tape pancake */}
           <SpoolAssembly
             position={[0, 0, CASSETTE_D / 2 + 0.007]}
             tapeRadius={idx === 0 ? 0.25 : 0.195}
             spinReels={spinReels}
             direction={idx === 0 ? 1 : 0.78}
           />
-          {/* Beveled molded plastic frame around each clear window */}
           <mesh position={[0, 0.295, CASSETTE_D / 2 + 0.011]} material={shellMat}>
             <boxGeometry args={[0.62, 0.036, 0.022]} />
           </mesh>
@@ -206,37 +244,46 @@ export const CassetteModel: React.FC<CassetteModelProps> = ({
           <mesh position={[0.295, 0, CASSETTE_D / 2 + 0.011]} material={shellMat}>
             <boxGeometry args={[0.034, 0.62, 0.022]} />
           </mesh>
-          {/* Clear glossy acrylic window pane */}
           <mesh position={[0, 0, CASSETTE_D / 2 + 0.021]}>
             <planeGeometry args={[0.56, 0.56]} />
             <meshPhysicalMaterial
               color="#dce6f2"
               transparent
               opacity={0.14}
-              roughness={0.08}
+              roughness={0.07}
               metalness={0.0}
-              reflectivity={0.9}
+              reflectivity={0.92}
               depthWrite={false}
             />
           </mesh>
         </group>
       ))}
 
-      {/* Center Front Face Adhesive Sticker Label (+Z) */}
+      {/* Center Front Face Adhesive Sticker Label (+Z) with click-to-zoom hit zone */}
       <group position={[windowX, 0, CASSETTE_D / 2 + 0.003]}>
-        {/* Slight recessed sticker bed */}
         <mesh position={[0, 0, -0.001]}>
           <planeGeometry args={[0.74, 0.31]} />
           <meshStandardMaterial color="#121213" roughness={0.9} />
         </mesh>
-        <mesh>
+        <mesh
+          onClick={(e) => {
+            if (interactiveZones && onTextZoneClick) {
+              e.stopPropagation();
+              onTextZoneClick('cassetteLabel');
+            }
+          }}
+          onPointerOver={(e) => {
+            if (interactiveZones && onTextZoneClick) {
+              e.stopPropagation();
+              document.body.style.cursor = 'zoom-in';
+            }
+          }}
+          onPointerOut={() => {
+            if (interactiveZones) document.body.style.cursor = 'default';
+          }}
+        >
           <planeGeometry args={[0.71, 0.28]} />
-          <meshStandardMaterial
-            map={faceLabelTex}
-            roughness={0.82}
-            metalness={0.0}
-            color="#ffffff"
-          />
+          <meshStandardMaterial map={faceLabelTex} roughness={0.82} metalness={0.0} color="#ffffff" />
         </mesh>
       </group>
 
@@ -244,9 +291,8 @@ export const CassetteModel: React.FC<CassetteModelProps> = ({
       <group position={[0, 0, -(CASSETTE_D / 2 + 0.003)]} rotation={[0, Math.PI, 0]}>
         <mesh position={[0.03, 0, 0]}>
           <planeGeometry args={[0.62, 1.56]} />
-          <meshStandardMaterial color="#171719" roughness={0.78} />
+          <meshStandardMaterial color="#1a1a1d" roughness={0.78} />
         </mesh>
-        {/* Two recessed reel drive holes visible on the back */}
         {[windowY1, windowY2].map((wy, i) => (
           <group key={i} position={[-0.03, wy, 0.002]}>
             <mesh rotation={[Math.PI / 2, 0, 0]}>
@@ -259,7 +305,6 @@ export const CassetteModel: React.FC<CassetteModelProps> = ({
             </mesh>
           </group>
         ))}
-        {/* Five classic VHS casing screws */}
         {[
           [-0.36, 0.78],
           [0.36, 0.78],

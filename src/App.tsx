@@ -1,6 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createInitialDatabase } from './data/sampleLibrary';
-import type { ArchiveDatabase, ArchiveSettings, VhsEntry } from './types/vhs';
+import type {
+  ArchiveDatabase,
+  ArchiveSettings,
+  ShelfViewMode,
+  TextZoomZone,
+  VhsEntry,
+} from './types/vhs';
 import {
   exportLibrary,
   importLibrary,
@@ -12,15 +18,13 @@ import {
 import { invalidateEntryTextures } from './utils/textureCache';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Header } from './components/ui/Header';
-import { FilterBar } from './components/ui/FilterBar';
-import { MetadataBar } from './components/ui/MetadataBar';
-import { Footer } from './components/ui/Footer';
-import { InspectionHud } from './components/ui/InspectionHud';
+import { WaveCallout } from './components/ui/WaveCallout';
+import { BrowseBottomHud } from './components/ui/BrowseBottomHud';
+import { FocusOverlay } from './components/ui/FocusOverlay';
 import { AddEditModal } from './components/ui/AddEditModal';
 import { SettingsModal } from './components/ui/SettingsModal';
 import { LibraryDrawer } from './components/ui/LibraryDrawer';
-import { ShelfScene } from './components/three/ShelfScene';
-import { InspectionStage, type CameraPreset } from './components/three/InspectionStage';
+import { ArchiveStage } from './components/three/ArchiveStage';
 
 interface ToastState {
   message: string;
@@ -32,16 +36,14 @@ const ArchiveApp: React.FC = () => {
   const [hydrated, setHydrated] = useState(false);
 
   const [activeCategory, setActiveCategory] = useState<string>('ALL');
-  const [activeIndex, setActiveIndex] = useState<number>(3); // Start centered on Throne of Blood hero tape!
+  const [activeIndex, setActiveIndex] = useState<number>(3); // Start on Throne of Blood hero tape
 
-  // View mode
-  const [inspectedId, setInspectedId] = useState<string | null>(null);
-  const [isCaseOpen, setIsCaseOpen] = useState(false);
-  const [isTapeOut, setIsTapeOut] = useState(false);
+  // Seamless Focus Mode state (0 = closed, 1 = lid/flap open, 2 = tape extracted)
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const [focusStep, setFocusStep] = useState<0 | 1 | 2>(0);
+  const [zoomZone, setZoomZone] = useState<TextZoomZone | null>(null);
+  const [infoOpen, setInfoOpen] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [activePreset, setActivePreset] = useState<CameraPreset>('front');
-  const [presetTrigger, setPresetTrigger] = useState(0);
 
   // Modals
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -50,6 +52,7 @@ const ArchiveApp: React.FC = () => {
   const [editingEntry, setEditingEntry] = useState<VhsEntry | null>(null);
 
   const [toast, setToast] = useState<ToastState | null>(null);
+  const calloutAnchorRef = useRef<HTMLDivElement | null>(null);
 
   const notify = useCallback((message: string, tone: 'info' | 'error' = 'info') => {
     setToast({ message, tone });
@@ -58,10 +61,15 @@ const ArchiveApp: React.FC = () => {
     }, 3400);
   }, []);
 
-  // Load persisted database from Electron userData (or browser preview fallback)
   useEffect(() => {
     void loadDatabase().then((loaded) => {
-      setDb(loaded);
+      // Backfill new settings defaults seamlessly for existing v1 databases
+      const mergedSettings: ArchiveSettings = {
+        ...createInitialDatabase().settings,
+        ...loaded.settings,
+        shelfViewMode: loaded.settings.shelfViewMode || 'wave',
+      };
+      setDb({ ...loaded, settings: mergedSettings });
       const heroIdx = loaded.entries.findIndex((e) => e.id === 'vhs-throne-of-blood-1957');
       if (heroIdx >= 0) setActiveIndex(heroIdx);
       else setActiveIndex(Math.floor(loaded.entries.length / 2));
@@ -74,55 +82,105 @@ const ArchiveApp: React.FC = () => {
     await saveDatabase(next);
   }, []);
 
+  const viewMode: ShelfViewMode = db.settings.shelfViewMode || 'wave';
+
+  const handleChangeViewMode = (mode: ShelfViewMode) => {
+    const next: ArchiveDatabase = {
+      ...db,
+      settings: { ...db.settings, shelfViewMode: mode },
+    };
+    void persistDb(next);
+  };
+
   const filteredEntries = useMemo(() => {
     if (activeCategory === 'ALL') return db.entries;
     return db.entries.filter((e) => e.category === activeCategory);
   }, [db.entries, activeCategory]);
-
-  const categoryCounts = useMemo(() => {
-    const counts: Record<string, number> = { ALL: db.entries.length };
-    for (const e of db.entries) {
-      counts[e.category] = (counts[e.category] || 0) + 1;
-    }
-    return counts;
-  }, [db.entries]);
 
   const clampedIndex = Math.max(
     0,
     Math.min(Math.max(0, filteredEntries.length - 1), activeIndex)
   );
   const activeEntry = filteredEntries[clampedIndex] || null;
-  const inspectedEntry = useMemo(
-    () => (inspectedId ? db.entries.find((e) => e.id === inspectedId) || null : null),
-    [db.entries, inspectedId]
+  const focusedEntry = useMemo(
+    () => (focusedId ? db.entries.find((e) => e.id === focusedId) || null : null),
+    [db.entries, focusedId]
   );
 
-  // Reset shelf index when switching categories
   const handleSelectCategory = (cat: string) => {
     setActiveCategory(cat);
     const list = cat === 'ALL' ? db.entries : db.entries.filter((e) => e.category === cat);
     setActiveIndex(list.length > 2 ? Math.floor(list.length / 2) : 0);
   };
 
-  const openInspection = useCallback((entry: VhsEntry) => {
-    setInspectedId(entry.id);
-    setIsCaseOpen(false);
-    setIsTapeOut(false);
+  const enterFocus = useCallback((entry: VhsEntry) => {
+    setFocusedId(entry.id);
+    setFocusStep(0);
+    setZoomZone(null);
+    setInfoOpen(false);
     setIsPlaying(false);
-    setDrawerOpen(false);
-    setActivePreset('front');
-    setPresetTrigger((t) => t + 1);
   }, []);
 
-  const closeInspection = useCallback(() => {
-    setInspectedId(null);
-    setIsCaseOpen(false);
-    setIsTapeOut(false);
+  const exitFocus = useCallback(() => {
+    setFocusedId(null);
+    setFocusStep(0);
+    setZoomZone(null);
+    setInfoOpen(false);
     setIsPlaying(false);
-    setDrawerOpen(false);
   }, []);
 
-  // Keyboard shortcuts
+  // Direct-click progression: Click 1 opens lid/flap, Click 2 slides tape out
+  const handleDirectCaseClick = useCallback(() => {
+    if (zoomZone) {
+      setZoomZone(null);
+      return;
+    }
+    setFocusStep((step) => {
+      if (step === 0) return 1;
+      if (step === 1) return 2;
+      return 1;
+    });
+  }, [zoomZone]);
+
+  // Direct-click on cassette: slides out when open, re-inserts when already out
+  const handleDirectCassetteClick = useCallback(() => {
+    if (zoomZone) {
+      setZoomZone(null);
+      return;
+    }
+    setFocusStep((step) => {
+      if (step === 0) return 1;
+      if (step === 1) return 2;
+      return 1;
+    });
+  }, [zoomZone]);
+
+  // Click-to-zoom text regions; clicking the same zone zooms back out
+  const handleTextZoneClick = useCallback((zone: TextZoomZone) => {
+    setInfoOpen(false);
+    setZoomZone((prev) => (prev === zone ? null : zone));
+  }, []);
+
+  const handleEmptyClick = useCallback(() => {
+    if (zoomZone) setZoomZone(null);
+    else if (infoOpen) setInfoOpen(false);
+  }, [zoomZone, infoOpen]);
+
+  // Clean reversible step-back (Right-click or Esc)
+  const handleStepBack = useCallback(() => {
+    if (infoOpen) {
+      setInfoOpen(false);
+    } else if (zoomZone) {
+      setZoomZone(null);
+    } else if (focusStep === 2) {
+      setFocusStep(1);
+    } else if (focusStep === 1) {
+      setFocusStep(0);
+    } else if (focusedId) {
+      exitFocus();
+    }
+  }, [infoOpen, zoomZone, focusStep, focusedId, exitFocus]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (editorOpen || settingsOpen || libraryOpen) {
@@ -134,8 +192,8 @@ const ArchiveApp: React.FC = () => {
         return;
       }
 
-      if (inspectedEntry) {
-        if (e.key === 'Escape') closeInspection();
+      if (focusedEntry) {
+        if (e.key === 'Escape') handleStepBack();
         return;
       }
 
@@ -145,7 +203,7 @@ const ArchiveApp: React.FC = () => {
         setActiveIndex((idx) => Math.min(Math.max(0, filteredEntries.length - 1), idx + 1));
       } else if ((e.key === 'Enter' || e.key === ' ') && activeEntry) {
         e.preventDefault();
-        openInspection(activeEntry);
+        enterFocus(activeEntry);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -154,11 +212,11 @@ const ArchiveApp: React.FC = () => {
     editorOpen,
     settingsOpen,
     libraryOpen,
-    inspectedEntry,
+    focusedEntry,
     filteredEntries.length,
     activeEntry,
-    closeInspection,
-    openInspection,
+    handleStepBack,
+    enterFocus,
   ]);
 
   const handleSaveEntry = (entry: VhsEntry) => {
@@ -167,12 +225,10 @@ const ArchiveApp: React.FC = () => {
     const entries = exists
       ? db.entries.map((e) => (e.id === entry.id ? entry : e))
       : [...db.entries, entry];
-    const next: ArchiveDatabase = { ...db, entries };
-    void persistDb(next);
+    void persistDb({ ...db, entries });
     setEditorOpen(false);
     setEditingEntry(null);
-    notify(exists ? `Saved "${entry.title}"` : `Added "${entry.title}" to archive`);
-
+    notify(exists ? `Saved "${entry.title}"` : `Added "${entry.title}"`);
     if (!exists) {
       setActiveCategory('ALL');
       setActiveIndex(entries.length - 1);
@@ -182,21 +238,15 @@ const ArchiveApp: React.FC = () => {
   const handleDeleteEntry = (id: string) => {
     const target = db.entries.find((e) => e.id === id);
     if (!target) return;
-    const confirmed = window.confirm(`Remove "${target.title}" from your VHS archive?`);
-    if (!confirmed) return;
+    if (!window.confirm(`Remove "${target.title}" from your VHS archive?`)) return;
     invalidateEntryTextures(id);
-    const next: ArchiveDatabase = {
-      ...db,
-      entries: db.entries.filter((e) => e.id !== id),
-    };
-    void persistDb(next);
-    if (inspectedId === id) closeInspection();
+    void persistDb({ ...db, entries: db.entries.filter((e) => e.id !== id) });
+    if (focusedId === id) exitFocus();
     notify(`Removed "${target.title}"`);
   };
 
   const handleSaveSettings = (settings: ArchiveSettings) => {
-    const next: ArchiveDatabase = { ...db, settings };
-    void persistDb(next);
+    void persistDb({ ...db, settings });
     setSettingsOpen(false);
     notify('Archive settings updated');
   };
@@ -204,7 +254,7 @@ const ArchiveApp: React.FC = () => {
   const handleExport = async () => {
     const res = await exportLibrary(db);
     if (res.canceled) return;
-    if (res.ok) notify(`Exported ${res.count ?? db.entries.length} tapes successfully`);
+    if (res.ok) notify(`Exported ${res.count ?? db.entries.length} tapes`);
     else notify(res.error || 'Export failed', 'error');
   };
 
@@ -222,67 +272,77 @@ const ArchiveApp: React.FC = () => {
     }
   };
 
-  const handlePreset = (preset: CameraPreset) => {
-    setActivePreset(preset);
-    setPresetTrigger((t) => t + 1);
-    if (preset === 'cassette') {
-      setIsCaseOpen(true);
-      setIsTapeOut(true);
-    } else if (preset === 'pair') {
-      setIsCaseOpen(true);
-      setIsTapeOut(true);
-    }
-  };
-
-  const handleToggleTapeOut = () => {
-    const nextOut = !isTapeOut;
-    setIsTapeOut(nextOut);
-    if (nextOut && !isCaseOpen) {
-      setIsCaseOpen(true);
-    }
-    if (nextOut) {
-      setActivePreset('pair');
-      setPresetTrigger((t) => t + 1);
-    }
-  };
-
   const handleLaunchEntry = async () => {
-    if (!inspectedEntry) return;
-    if (!inspectedEntry.localPath) {
-      setEditingEntry(inspectedEntry);
+    if (!focusedEntry) return;
+    if (!focusedEntry.localPath) {
+      setEditingEntry(focusedEntry);
       setEditorOpen(true);
       return;
     }
-
-    if (db.settings.enablePlayAnimation && inspectedEntry.playAnimation) {
-      setIsCaseOpen(true);
+    if (db.settings.enablePlayAnimation && focusedEntry.playAnimation) {
+      setFocusStep(2);
       setIsPlaying(true);
       await new Promise((r) => window.setTimeout(r, 700));
     }
-
-    const res = await openLocalPath(inspectedEntry.localPath);
-    if (!res.ok) {
-      notify(res.error || 'Could not open linked local path', 'error');
-    } else {
-      notify(`Launched ${inspectedEntry.title}`);
-    }
+    const res = await openLocalPath(focusedEntry.localPath);
+    if (!res.ok) notify(res.error || 'Could not open linked local path', 'error');
+    else notify(`Launched ${focusedEntry.title}`);
     setIsPlaying(false);
   };
 
   const handleShowInFolder = async () => {
-    if (!inspectedEntry?.localPath) return;
-    const res = await showInFolder(inspectedEntry.localPath);
+    if (!focusedEntry?.localPath) return;
+    const res = await showInFolder(focusedEntry.localPath);
     if (!res.ok) notify(res.error || 'Could not reveal file', 'error');
   };
 
   return (
     <ErrorBoundary>
-      <div className="gallery-vignette relative flex h-screen w-screen flex-col overflow-hidden bg-[#121212] text-[#f0ede6]">
-        {/* ======================== BROWSE / SHELF VIEW ======================== */}
-        {!inspectedEntry && (
+      <div className="oled-canvas relative h-screen w-screen overflow-hidden bg-[#000000] text-white">
+        {/* Single unified OLED-black 3D stage (seamlessly transitions Browse <-> Focus!) */}
+        {hydrated && filteredEntries.length > 0 ? (
+          <ArchiveStage
+            entries={filteredEntries}
+            activeIndex={clampedIndex}
+            viewMode={viewMode}
+            wearLevel={db.settings.wearLevel}
+            enableParallax={db.settings.enableParallax}
+            focusedId={focusedId}
+            focusStep={focusStep}
+            zoomZone={zoomZone}
+            isPlaying={isPlaying}
+            calloutAnchorRef={calloutAnchorRef}
+            onActiveIndexChange={setActiveIndex}
+            onEnterFocus={enterFocus}
+            onCaseClick={handleDirectCaseClick}
+            onCassetteClick={handleDirectCassetteClick}
+            onTextZoneClick={handleTextZoneClick}
+            onEmptyClick={handleEmptyClick}
+            onRightClickStepBack={handleStepBack}
+          />
+        ) : hydrated ? (
+          <div className="flex h-full flex-col items-center justify-center gap-4 text-center">
+            <p className="font-display text-2xl text-white/75">This category is empty.</p>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingEntry(null);
+                setEditorOpen(true);
+              }}
+              className="gallery-btn px-5 py-2"
+            >
+              + Add VHS
+            </button>
+          </div>
+        ) : null}
+
+        {/* ======================== BROWSE HUD (OLED Wave / Shelf) ======================== */}
+        {!focusedEntry && (
           <>
             <Header
               settings={db.settings}
+              viewMode={viewMode}
+              onChangeViewMode={handleChangeViewMode}
               onOpenSettings={() => setSettingsOpen(true)}
               onOpenLibrary={() => setLibraryOpen(true)}
               onOpenAdd={() => {
@@ -291,106 +351,48 @@ const ArchiveApp: React.FC = () => {
               }}
             />
 
-            <FilterBar
-              categories={db.settings.categories}
-              activeCategory={activeCategory}
-              totalCounts={categoryCounts}
-              onSelectCategory={handleSelectCategory}
+            <WaveCallout
+              anchorRef={calloutAnchorRef}
+              entry={activeEntry}
+              visible={filteredEntries.length > 0}
             />
 
-            <main className="relative flex-1 min-h-0 w-full">
-              {hydrated && filteredEntries.length > 0 ? (
-                <ShelfScene
-                  entries={filteredEntries}
-                  activeIndex={clampedIndex}
-                  wearLevel={db.settings.wearLevel}
-                  enableParallax={db.settings.enableParallax}
-                  onActiveIndexChange={setActiveIndex}
-                  onInspect={openInspection}
-                />
-              ) : hydrated ? (
-                <div className="flex h-full flex-col items-center justify-center gap-4 text-center">
-                  <p className="font-display text-2xl text-[#f0ede6]/80">
-                    This category shelf is empty.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingEntry(null);
-                      setEditorOpen(true);
-                    }}
-                    className="gallery-btn px-5 py-2"
-                  >
-                    + Add VHS Tape
-                  </button>
-                </div>
-              ) : null}
-            </main>
-
-            <MetadataBar
-              entry={activeEntry}
-              currentIndex={clampedIndex}
-              totalCount={filteredEntries.length}
+            <BrowseBottomHud
+              entries={filteredEntries}
+              activeIndex={clampedIndex}
+              activeEntry={activeEntry}
+              categories={db.settings.categories}
+              activeCategory={activeCategory}
+              onSelectCategory={handleSelectCategory}
+              onSelectIndex={setActiveIndex}
               onPrev={() => setActiveIndex((i) => Math.max(0, i - 1))}
               onNext={() =>
                 setActiveIndex((i) => Math.min(Math.max(0, filteredEntries.length - 1), i + 1))
               }
               onInspect={() => {
-                if (activeEntry) openInspection(activeEntry);
+                if (activeEntry) enterFocus(activeEntry);
               }}
-            />
-
-            <Footer
-              leftText={db.settings.footerLeftText}
-              rightText={db.settings.footerRightText}
-              countLabel={
-                filteredEntries.length > 0
-                  ? `${String(clampedIndex + 1).padStart(2, '0')} / ${String(
-                      filteredEntries.length
-                    ).padStart(2, '0')}`
-                  : '00 / 00'
-              }
             />
           </>
         )}
 
-        {/* ======================== 3D INSPECTION STAGE ======================== */}
-        {inspectedEntry && (
-          <div className="relative h-full w-full">
-            <InspectionStage
-              entry={inspectedEntry}
-              wearLevel={db.settings.wearLevel}
-              isOpen={isCaseOpen}
-              isTapeOut={isTapeOut}
-              isPlaying={isPlaying}
-              preset={activePreset}
-              presetTrigger={presetTrigger}
-            />
-            <InspectionHud
-              entry={inspectedEntry}
-              isOpen={isCaseOpen}
-              isTapeOut={isTapeOut}
-              isPlaying={isPlaying}
-              drawerOpen={drawerOpen}
-              activePreset={activePreset}
-              onBack={closeInspection}
-              onToggleOpen={() => {
-                const nextOpen = !isCaseOpen;
-                setIsCaseOpen(nextOpen);
-                if (!nextOpen) setIsTapeOut(false);
-              }}
-              onToggleTapeOut={handleToggleTapeOut}
-              onPreset={handlePreset}
-              onToggleDrawer={() => setDrawerOpen((d) => !d)}
-              onLaunch={() => void handleLaunchEntry()}
-              onShowInFolder={() => void handleShowInFolder()}
-              onEdit={() => {
-                setEditingEntry(inspectedEntry);
-                setEditorOpen(true);
-              }}
-              onDelete={() => handleDeleteEntry(inspectedEntry.id)}
-            />
-          </div>
+        {/* ======================== FOCUS MODE OVERLAY (Zero clutter, Logo Decal) ======================== */}
+        {focusedEntry && (
+          <FocusOverlay
+            entry={focusedEntry}
+            focusStep={focusStep}
+            zoomZone={zoomZone}
+            infoOpen={infoOpen}
+            onToggleInfo={() => setInfoOpen((o) => !o)}
+            onBack={exitFocus}
+            onLaunchFile={() => void handleLaunchEntry()}
+            onShowInFolder={() => void handleShowInFolder()}
+            onEdit={() => {
+              setEditingEntry(focusedEntry);
+              setEditorOpen(true);
+            }}
+            onDelete={() => handleDeleteEntry(focusedEntry.id)}
+          />
         )}
 
         {/* ======================== MODALS & DRAWERS ======================== */}
@@ -425,7 +427,11 @@ const ArchiveApp: React.FC = () => {
             setEditingEntry(null);
             setEditorOpen(true);
           }}
-          onInspect={openInspection}
+          onInspect={(entry) => {
+            const idx = filteredEntries.findIndex((e) => e.id === entry.id);
+            if (idx >= 0) setActiveIndex(idx);
+            enterFocus(entry);
+          }}
           onEdit={(entry) => {
             setLibraryOpen(false);
             setEditingEntry(entry);
@@ -434,14 +440,13 @@ const ArchiveApp: React.FC = () => {
           onDelete={handleDeleteEntry}
         />
 
-        {/* Toast Notification */}
         {toast && (
           <div
             className={[
-              'fixed bottom-14 left-1/2 z-[60] -translate-x-1/2 whitespace-pre-line border px-4 py-2 text-center text-[11px] tracking-[0.06em] shadow-xl backdrop-blur-md',
+              'fixed bottom-20 left-1/2 z-[60] -translate-x-1/2 whitespace-pre-line border px-4 py-2 text-center text-[11px] tracking-[0.06em] shadow-xl backdrop-blur-md',
               toast.tone === 'error'
-                ? 'border-[#c9382a]/80 bg-[#2a1210]/95 text-[#f7c1b9]'
-                : 'border-[#f0ede6]/30 bg-[#181818]/95 text-[#f0ede6]',
+                ? 'border-[#c9382a]/80 bg-[#1a0706]/95 text-[#f7c1b9]'
+                : 'border-white/25 bg-black/95 text-white',
             ].join(' ')}
           >
             {toast.message}

@@ -1,11 +1,22 @@
 export type CaseStyle = 'slipcase' | 'clamshell' | 'rigid_box';
 
+export type ShelfViewMode = 'wave' | 'shelf';
+
 export type TextureSlot =
   | 'frontCover'
   | 'backCover'
   | 'spine'
   | 'cassetteLabel'
   | 'cassetteSpine';
+
+export type TextZoomZone =
+  | 'frontTitle'
+  | 'frontCredits'
+  | 'backSynopsis'
+  | 'backCredits'
+  | 'spineText'
+  | 'cassetteLabel'
+  | 'cassetteEdge';
 
 export interface VhsTextures {
   frontCover?: string;
@@ -36,7 +47,18 @@ export interface VhsEntry {
   studio?: string;
   catalogNumber?: string;
   rating?: string;
+  /** Printed physical synopsis rendered on the back of the VHS sleeve */
   description: string;
+  /** Separate editorial description displayed inside the Focus Mode logo overlay */
+  appDescription?: string;
+  /** IMDb rating badge shown inside the Focus Mode logo overlay */
+  imdbScore?: string;
+  /** Optional trailer video URL (YouTube/Vimeo/direct mp4) or local file path — lazy-loaded on play */
+  trailerUrl?: string;
+  /** Optional transparent PNG/SVG title logo decal shown opposite the VHS in Focus Mode */
+  logoDecalUrl?: string;
+  /** Short technical callout tagline shown in the floating Wave label */
+  calloutNote?: string;
   caseStyle: CaseStyle;
   palette: VhsPalette;
   textures: VhsTextures;
@@ -57,6 +79,7 @@ export interface ArchiveSettings {
   footerRightText: string;
   categories: string[];
   defaultCaseStyle: CaseStyle;
+  shelfViewMode?: ShelfViewMode;
   enableParallax: boolean;
   enablePlayAnimation: boolean;
   wearLevel: number;
@@ -121,19 +144,19 @@ export const CASE_STYLE_META: Record<
   slipcase: {
     label: 'Cardboard Slipcase',
     shortLabel: 'SLIPCASE',
-    description: 'Hollow 5-sided matte sleeve with open side; cassette slides out cleanly.',
-    animationLabel: 'Slide Sleeve Open',
+    description: 'Hollow 5-sided matte sleeve with hinged top tuck-flap; cassette slides out.',
+    animationLabel: 'Open Flap',
   },
   clamshell: {
     label: 'Plastic Clamshell',
     shortLabel: 'CLAMSHELL',
     description: 'Hinged two-piece glossy library case; front cover swings open 180°.',
-    animationLabel: 'Swing Cover 180°',
+    animationLabel: 'Open Cover',
   },
   rigid_box: {
     label: "Collector's Rigid Box",
     shortLabel: 'RIGID BOX',
     description: 'Two-part telescoping archival box; outer lid lifts straight off.',
-    animationLabel: 'Lift Telescoping Lid',
+    animationLabel: 'Lift Lid',
   },
 };

@@ -192,7 +192,7 @@ function createWindow(): void {
     height: 900,
     minWidth: 1024,
     minHeight: 680,
-    backgroundColor: '#121212',
+    backgroundColor: '#000000',
     autoHideMenuBar: true,
     show: false,
     title: 'VHS Archive',

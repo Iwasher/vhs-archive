@@ -1,18 +1,19 @@
 import type { ArchiveDatabase, ArchiveSettings, VhsEntry } from '../types/vhs';
 
 export const DEFAULT_SETTINGS: ArchiveSettings = {
-  brandTitle: 'ARCHIVE',
+  brandTitle: 'VHS™',
   brandAccent: '影像',
-  brandSubtitle: 'MAGNETIC TAPE COLLECTION',
+  brandSubtitle: 'MAGNETIC ARCHIVE',
   brandLogoUrl: '',
-  headerRightText: 'COLLECTION 1957–2000',
-  footerLeftText: '© VHS ARCHIVE — LOCAL EDITION',
-  footerRightText: 'HI-FI STEREO / NTSC',
+  headerRightText: '1957–2000',
+  footerLeftText: 'VHS ARCHIVE',
+  footerRightText: 'HI-FI / NTSC',
   categories: ['1950s', '1960s', '1970s', '1980s', '1990s–00s'],
   defaultCaseStyle: 'slipcase',
+  shelfViewMode: 'wave',
   enableParallax: true,
   enablePlayAnimation: true,
-  wearLevel: 0.45,
+  wearLevel: 0.72,
 };
 
 export const SAMPLE_ENTRIES: VhsEntry[] = [
@@ -29,11 +30,16 @@ export const SAMPLE_ENTRIES: VhsEntry[] = [
     studio: 'TOHO VIDEO',
     catalogNumber: 'THV-1963-019',
     rating: 'PG',
+    calloutNote: 'yokohama procedural noir',
     description:
       'An executive of a Yokohama shoe company becomes the target of an extortionist who accidentally kidnaps his chauffeur’s son instead of his own. Spanning from a cool, glass-walled hilltop mansion to the humid labyrinth of the city below, this razor-sharp procedural dissects conscience, class, and obsession with geometric precision.',
+    appDescription:
+      'A landmark two-act crime masterpiece anchored by Toshiro Mifune. Kurosawa contrasts austere widescreen staging inside a modern hillside villa with feverish handheld chases through downtown Yokohama — famously punctuated by a single shock of hand-tinted pink smoke rising from a crematorium chimney.',
+    imdbScore: '8.4',
+    trailerUrl: '',
     caseStyle: 'clamshell',
     palette: {
-      primary: '#1f3668',
+      primary: '#1e355e',
       secondary: '#0d1527',
       accent: '#d9483b',
       text: '#f2eee6',
@@ -59,12 +65,17 @@ export const SAMPLE_ENTRIES: VhsEntry[] = [
     studio: 'FOX ARCHIVE',
     catalogNumber: 'FXV-1980-084',
     rating: 'PG',
+    calloutNote: 'crimson twilight battle epic',
     description:
       'When a legendary sixteenth-century warlord is mortally wounded during a siege, his clan recruits a petty thief with an uncanny resemblance to impersonate the ruler and prevent rival armies from sensing weakness. Rendered in hypnotic crimson battlefields and gold-leaf twilight.',
+    appDescription:
+      'Winner of the Palme d’Or at Cannes, Kagemusha marked Kurosawa’s radiant late-period return to sweeping color spectacle — painted like living woodblock scrolls and built around a poignant performance by Tatsuya Nakadai playing both warlord and ghost.',
+    imdbScore: '7.9',
+    trailerUrl: '',
     caseStyle: 'clamshell',
     palette: {
-      primary: '#161618',
-      secondary: '#261414',
+      primary: '#262320',
+      secondary: '#171211',
       accent: '#c9382a',
       text: '#f4efe6',
       paper: '#ece5d8',
@@ -89,12 +100,17 @@ export const SAMPLE_ENTRIES: VhsEntry[] = [
     studio: 'KINO MAGNETIC',
     catalogNumber: 'KMN-1972-112',
     rating: 'PG',
+    calloutNote: 'orbital grief & memory',
     description:
       'Psychologist Kris Kelvin travels to an aging orbital station hovering above a sentient oceanic planet to investigate reports of strange visions afflicting the crew. Inside the drifting corridors, memory acquires physical weight and grief refuses to remain silent.',
+    appDescription:
+      'Tarkovsky’s meditative answer to 2001 rejects cold technological triumph in favor of damp grass, Bruegel paintings, Bach preludes, and haunting emotional vulnerability suspended in deep space.',
+    imdbScore: '8.0',
+    trailerUrl: '',
     caseStyle: 'rigid_box',
     palette: {
-      primary: '#1b3d3e',
-      secondary: '#0d1a1c',
+      primary: '#26443d',
+      secondary: '#0f1b1a',
       accent: '#d98a3b',
       text: '#f0e7d8',
       paper: '#e0d6c2',
@@ -119,12 +135,17 @@ export const SAMPLE_ENTRIES: VhsEntry[] = [
     studio: 'CRITERION TAPE',
     catalogNumber: 'VHA-1957-001',
     rating: 'NR',
+    calloutNote: 'mist-choked feudal macbeth',
     description:
       'Lost inside the mist-choked Cobweb Forest after a victorious battle, two samurai commanders encounter a spectral spinner who foretells their rise to power. Transposing Macbeth into feudal Japan, this monumental tape edition preserves high-contrast grain, thunderous percussion, and stark Noh theater framing.',
+    appDescription:
+      'Shot on the volcanic slopes of Mount Fuji with real arrows fired directly at Toshiro Mifune in the finale. Its dense silver-gelatin fog, hypnotic Noh choreography, and suffocating dread make it one of cinema’s most ferocious literary adaptations.',
+    imdbScore: '8.1',
+    trailerUrl: '',
     caseStyle: 'slipcase',
     palette: {
-      primary: '#b82e25',
-      secondary: '#181412',
+      primary: '#5d5938',
+      secondary: '#171610',
       accent: '#d96c2b',
       text: '#f5f0e6',
       paper: '#ded5c5',
@@ -149,12 +170,17 @@ export const SAMPLE_ENTRIES: VhsEntry[] = [
     studio: 'WARNER MAGNETIC',
     catalogNumber: 'WMV-1982-204',
     rating: 'R',
+    calloutNote: 'neon rain & synthetic memory',
     description:
       'Beneath perpetual acid rain and towering corporate monoliths in November 2019 Los Angeles, a retired blade runner accepts one final assignment: retire four nexus replicants who crossed the off-world barrier searching for their maker and extra time.',
+    appDescription:
+      'Jordan Cronenweth’s sodium-vapor shafts of light, Douglas Trumbull’s miniature cityscapes, and Vangelis’s mournful CS-80 score defined the visual grammar of neo-noir science fiction for decades.',
+    imdbScore: '8.1',
+    trailerUrl: '',
     caseStyle: 'slipcase',
     palette: {
-      primary: '#151822',
-      secondary: '#090b10',
+      primary: '#1f232c',
+      secondary: '#0a0c12',
       accent: '#e04f3e',
       text: '#f3ebd8',
       paper: '#d8d0c0',
@@ -179,11 +205,16 @@ export const SAMPLE_ENTRIES: VhsEntry[] = [
     studio: 'JET TONE HOME',
     catalogNumber: 'JTH-2000-042',
     rating: 'PG',
+    calloutNote: 'slow-motion longing, 1962',
     description:
       'Hong Kong, 1962. Two neighbors move into adjacent apartments on the same day and slowly realize their spouses are conducting an affair. Through rain-slicked alleyways, drifting cigarette smoke, and unspoken rehearsals, their restraint becomes an aching portrait of missed time.',
+    appDescription:
+      'Photographed by Christopher Doyle and Mark Lee Ping-bing in luscious amber and crimson shadows. Every lingering corridor frame feels soaked in memory, perfume, and Shigeru Umebayashi’s unforgettable waltz.',
+    imdbScore: '8.1',
+    trailerUrl: '',
     caseStyle: 'rigid_box',
     palette: {
-      primary: '#4f171b',
+      primary: '#521b1e',
       secondary: '#172520',
       accent: '#d6a456',
       text: '#f4ede1',
@@ -200,8 +231,13 @@ export const SAMPLE_ENTRIES: VhsEntry[] = [
 
 export function createInitialDatabase(): ArchiveDatabase {
   return {
-    version: 1,
+    version: 2,
     settings: { ...DEFAULT_SETTINGS, categories: [...DEFAULT_SETTINGS.categories] },
-    entries: SAMPLE_ENTRIES.map((e) => ({ ...e, tags: [...e.tags], palette: { ...e.palette }, textures: { ...e.textures } })),
+    entries: SAMPLE_ENTRIES.map((e) => ({
+      ...e,
+      tags: [...e.tags],
+      palette: { ...e.palette },
+      textures: { ...e.textures },
+    })),
   };
 }

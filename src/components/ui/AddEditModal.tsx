@@ -96,7 +96,7 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
   );
   const [tagsInput, setTagsInput] = useState('');
   const [previews, setPreviews] = useState<Partial<Record<TextureSlot, string>>>({});
-  const [activeTab, setActiveTab] = useState<'details' | 'artwork'>('details');
+  const [activeTab, setActiveTab] = useState<'details' | 'artwork' | 'focus'>('details');
   const [error, setError] = useState('');
   const [dragSlot, setDragSlot] = useState<TextureSlot | null>(null);
 
@@ -116,7 +116,6 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
     setActiveTab('details');
   }, [open, initialEntry, categories, defaultCaseStyle]);
 
-  // Regenerate live procedural fallback previews when artwork tab is viewed
   useEffect(() => {
     if (!open) return;
     const next: Partial<Record<TextureSlot, string>> = {};
@@ -160,6 +159,16 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
     if (res) updateTexture(slot, res.url);
   };
 
+  const handlePickLogoDecal = async () => {
+    const res = await pickImageAsset();
+    if (res) setDraft((prev) => ({ ...prev, logoDecalUrl: res.url }));
+  };
+
+  const handlePickTrailerFile = async () => {
+    const chosen = await pickLocalPath('file');
+    if (chosen) setDraft((prev) => ({ ...prev, trailerUrl: chosen }));
+  };
+
   const handleDropSlotImage = async (slot: TextureSlot, e: React.DragEvent) => {
     e.preventDefault();
     setDragSlot(null);
@@ -197,12 +206,12 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/78 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col border border-[#f0ede6]/25 bg-[#161616] text-[#f0ede6] shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm">
+      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col border border-white/20 bg-[#050505] text-white shadow-2xl">
         {/* Modal Header */}
-        <div className="flex items-center justify-between border-b border-[#f0ede6]/15 px-6 py-4">
+        <div className="flex items-center justify-between border-b border-white/12 px-6 py-4">
           <div>
-            <p className="font-mono text-[9px] uppercase tracking-[0.22em] text-[#c9382a]">
+            <p className="font-mono text-[9px] uppercase tracking-[0.22em] text-white/45">
               Upload & Customization Studio
             </p>
             <h2 className="mt-0.5 font-display text-2xl font-medium">
@@ -213,38 +222,33 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="p-1.5 text-[#9b968c] hover:text-[#f0ede6]"
+            className="p-1.5 text-white/45 hover:text-white"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
         {/* Tab Bar */}
-        <div className="flex border-b border-[#f0ede6]/15 px-6">
-          <button
-            type="button"
-            onClick={() => setActiveTab('details')}
-            className={[
-              'border-b-2 px-4 py-2.5 text-[10px] font-medium uppercase tracking-[0.2em] transition-colors',
-              activeTab === 'details'
-                ? 'border-[#c9382a] text-[#f0ede6]'
-                : 'border-transparent text-[#9b968c] hover:text-[#f0ede6]',
-            ].join(' ')}
-          >
-            1. Details & Local File
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('artwork')}
-            className={[
-              'border-b-2 px-4 py-2.5 text-[10px] font-medium uppercase tracking-[0.2em] transition-colors',
-              activeTab === 'artwork'
-                ? 'border-[#c9382a] text-[#f0ede6]'
-                : 'border-transparent text-[#9b968c] hover:text-[#f0ede6]',
-            ].join(' ')}
-          >
-            2. Cover & Cassette Artwork
-          </button>
+        <div className="flex border-b border-white/12 px-6">
+          {[
+            { id: 'details', label: '1. Physical Box & File' },
+            { id: 'artwork', label: '2. Cover & Cassette Wear' },
+            { id: 'focus', label: '3. Focus Decal, IMDb & Trailer' },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id as 'details' | 'artwork' | 'focus')}
+              className={[
+                'border-b-2 px-4 py-2.5 text-[10px] font-medium uppercase tracking-[0.18em] transition-colors',
+                activeTab === tab.id
+                  ? 'border-white text-white'
+                  : 'border-transparent text-white/45 hover:text-white/80',
+              ].join(' ')}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
 
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
@@ -255,7 +259,111 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
               </div>
             )}
 
-            {activeTab === 'details' ? (
+            {activeTab === 'focus' ? (
+              <div className="space-y-5">
+                <p className="text-xs text-white/55">
+                  Configure the asymmetric Focus Mode logo decal and the separate overlay details
+                  shown when clicking the logo (independent from text printed on the VHS box).
+                </p>
+
+                {/* Transparent Logo Decal Upload */}
+                <div className="flex flex-col gap-3 border border-white/15 bg-black p-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex h-20 w-52 shrink-0 items-center justify-center border border-white/12 bg-[#050505] px-3">
+                    {draft.logoDecalUrl ? (
+                      <img
+                        src={draft.logoDecalUrl}
+                        alt="Logo decal"
+                        className="max-h-16 max-w-full object-contain"
+                      />
+                    ) : (
+                      <span className="font-display text-lg text-white/40">
+                        {draft.title || 'Text Decal'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handlePickLogoDecal()}
+                      className="gallery-btn flex items-center gap-1.5"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      Upload Transparent PNG / SVG Decal
+                    </button>
+                    {draft.logoDecalUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setDraft({ ...draft, logoDecalUrl: '' })}
+                        className="gallery-btn flex items-center gap-1.5 text-[#d9483b]"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.18em] text-white/50">
+                      IMDb Score (e.g. 8.4)
+                    </label>
+                    <input
+                      className="gallery-input font-mono"
+                      value={draft.imdbScore || ''}
+                      onChange={(e) => setDraft({ ...draft, imdbScore: e.target.value })}
+                      placeholder="8.1"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.18em] text-white/50">
+                      Wave Callout Tagline
+                    </label>
+                    <input
+                      className="gallery-input"
+                      value={draft.calloutNote || ''}
+                      onChange={(e) => setDraft({ ...draft, calloutNote: e.target.value })}
+                      placeholder="e.g. mist-choked feudal macbeth"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.18em] text-white/50">
+                    App Description / Editorial Notes (Separate from Box Synopsis)
+                  </label>
+                  <textarea
+                    rows={4}
+                    className="gallery-input resize-none"
+                    value={draft.appDescription || ''}
+                    onChange={(e) => setDraft({ ...draft, appDescription: e.target.value })}
+                    placeholder="Editorial notes, restoration context, or trivia shown inside the logo-triggered overlay..."
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.18em] text-white/50">
+                    Trailer Slot (YouTube / Vimeo URL, Direct MP4, or Local File)
+                  </label>
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <input
+                      className="gallery-input flex-1 font-mono text-[11px]"
+                      value={draft.trailerUrl || ''}
+                      onChange={(e) => setDraft({ ...draft, trailerUrl: e.target.value })}
+                      placeholder="https://www.youtube.com/watch?v=... or local video file"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handlePickTrailerFile()}
+                      className="gallery-btn flex shrink-0 items-center justify-center gap-1.5"
+                    >
+                      <FileUp className="h-3.5 w-3.5" />
+                      Pick Video
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : activeTab === 'details' ? (
               <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
                 <div>
                   <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.18em] text-[#9b968c]">
