@@ -349,9 +349,27 @@ export class TrailerCacheService {
     }
   }
 
+  private resolveBinary(tool: 'yt-dlp' | 'ffmpeg'): { command: string; dir?: string; bundled: boolean } {
+    const exeName = process.platform === 'win32' ? `${tool}.exe` : tool;
+    const candidates = [
+      path.join(process.resourcesPath || '', 'bin', exeName),
+      path.join(app.getAppPath(), 'resources', 'bin', exeName),
+      path.join(process.cwd(), 'resources', 'bin', exeName),
+    ];
+    for (const candidate of candidates) {
+      if (candidate && fs.existsSync(candidate)) {
+        return { command: candidate, dir: path.dirname(candidate), bundled: true };
+      }
+    }
+    return { command: tool, bundled: false };
+  }
+
   private executeJob(job: QueuedTrailerJob): Promise<TrailerCacheResult> {
     return new Promise((resolve) => {
       const outPath = path.join(job.cacheDir, `${slugifyEntryId(job.entryId)}.mp4`);
+      const ytdlp = this.resolveBinary('yt-dlp');
+      const ffmpeg = this.resolveBinary('ffmpeg');
+
       const args = [
         '-S',
         'res:720,vcodec:h264,ext:mp4:m4a',
@@ -360,6 +378,7 @@ export class TrailerCacheService {
         '--remux-video',
         'mp4',
         '--no-playlist',
+        ...(ffmpeg.dir ? ['--ffmpeg-location', ffmpeg.dir] : []),
         '-o',
         outPath,
         job.url,
@@ -390,7 +409,7 @@ export class TrailerCacheService {
 
       let child;
       try {
-        child = spawn('yt-dlp', args, { windowsHide: true });
+        child = spawn(ytdlp.command, args, { windowsHide: true });
       } catch (err) {
         const msg =
           err instanceof Error && 'code' in err && (err as NodeJS.ErrnoException).code === 'ENOENT'
