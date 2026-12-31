@@ -1,5 +1,4 @@
 import React from 'react';
-import { ArrowLeft, ArrowRight } from 'lucide-react';
 import type { VhsEntry } from '../../types/vhs';
 
 interface BrowseBottomHudProps {
@@ -10,16 +9,14 @@ interface BrowseBottomHudProps {
   activeCategory: string;
   onSelectCategory: (cat: string) => void;
   onSelectIndex: (index: number) => void;
-  onPrev: () => void;
-  onNext: () => void;
   onInspect: () => void;
 }
 
 /**
- * Minimalist OLED bottom HUD matching Reference Image 2 (DISC™ Wave):
- * - Subtle curved/flat tick & year scrubber across lower center
+ * Minimalist OLED bottom HUD for Shelf-only layout (no Wave toggle or arrow buttons):
+ * - Subtle tick & year scrubber across lower center
  * - Bottom-left: compact catalog index + large bold grotesk title
- * - Bottom-right: concise muted blurb + minimal square ← → buttons
+ * - Bottom-right: concise muted blurb
  */
 export const BrowseBottomHud: React.FC<BrowseBottomHudProps> = ({
   entries,
@@ -29,19 +26,14 @@ export const BrowseBottomHud: React.FC<BrowseBottomHudProps> = ({
   activeCategory,
   onSelectCategory,
   onSelectIndex,
-  onPrev,
-  onNext,
   onInspect,
 }) => {
-  const canPrev = activeIndex > 0;
-  const canNext = activeIndex < entries.length - 1;
   const indexLabel =
     entries.length > 0
       ? `${String(activeIndex + 1).padStart(2, '0')} / ${String(entries.length).padStart(2, '0')}`
       : '00 / 00';
 
-  const summary =
-    activeEntry?.appDescription || activeEntry?.description || '';
+  const summary = activeEntry?.appDescription || activeEntry?.description || '';
   const shortSummary =
     summary.length > 135 ? `${summary.slice(0, 132).trimEnd()}…` : summary;
 
@@ -112,9 +104,8 @@ export const BrowseBottomHud: React.FC<BrowseBottomHudProps> = ({
         </div>
       )}
 
-      {/* Main Bottom Row: Bold Title Left / Muted Blurb + Arrows Right */}
+      {/* Main Bottom Row: Bold Title Left / Muted Blurb Right (arrows removed) */}
       <div className="flex items-end justify-between gap-6">
-        {/* Bottom Left */}
         <div className="pointer-events-auto min-w-0 max-w-xl">
           {activeEntry ? (
             <button
@@ -139,35 +130,12 @@ export const BrowseBottomHud: React.FC<BrowseBottomHudProps> = ({
           )}
         </div>
 
-        {/* Bottom Right */}
-        <div className="pointer-events-auto flex items-end gap-5">
+        <div className="pointer-events-auto flex items-end">
           {shortSummary && (
             <p className="hidden max-w-xs text-right text-[11px] leading-relaxed text-white/48 md:block">
               {shortSummary}
             </p>
           )}
-          <div className="flex shrink-0 items-center gap-1.5">
-            <button
-              id="btn-shelf-prev"
-              type="button"
-              onClick={onPrev}
-              disabled={!canPrev}
-              aria-label="Previous VHS tape"
-              className="flex h-8 w-8 items-center justify-center border border-white/18 bg-white/5 text-white/75 transition-colors hover:border-white/55 hover:bg-white/12 hover:text-white disabled:opacity-20"
-            >
-              <ArrowLeft className="h-3.5 w-3.5 stroke-[1.5]" />
-            </button>
-            <button
-              id="btn-shelf-next"
-              type="button"
-              onClick={onNext}
-              disabled={!canNext}
-              aria-label="Next VHS tape"
-              className="flex h-8 w-8 items-center justify-center border border-white/18 bg-white/5 text-white/75 transition-colors hover:border-white/55 hover:bg-white/12 hover:text-white disabled:opacity-20"
-            >
-              <ArrowRight className="h-3.5 w-3.5 stroke-[1.5]" />
-            </button>
-          </div>
         </div>
       </div>
     </div>

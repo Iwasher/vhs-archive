@@ -327,8 +327,8 @@ export const VcrModel: React.FC<VcrModelProps> = ({
 }) => {
   const deckRef = useRef<THREE.Group>(null);
   const doorRef = useRef<THREE.Group>(null);
-  const ejectBtnRef = useRef<THREE.Mesh>(null);
-  const operateBtnRef = useRef<THREE.Mesh>(null);
+  const ejectBtnRef = useRef<THREE.Group>(null);
+  const operateBtnRef = useRef<THREE.Group>(null);
   const secondsRef = useRef(0);
   const lastTextRef = useRef('');
 
@@ -487,237 +487,327 @@ export const VcrModel: React.FC<VcrModelProps> = ({
     }
   }, [visible, doorOpen]);
 
+  const brushedMetalMat = useMemo(
+    () =>
+      new THREE.MeshPhysicalMaterial({
+        color: '#1b1b1e',
+        map: brushedPbr.map,
+        roughnessMap: brushedPbr.roughnessMap,
+        normalMap: brushedPbr.normalMap,
+        normalScale: new THREE.Vector2(0.24, 0.24),
+        metalness: 0.65,
+        roughness: 0.42,
+        clearcoat: 0.18,
+        clearcoatRoughness: 0.36,
+      }),
+    [brushedPbr]
+  );
+
+  // Chamfered outer aluminum housing + beveled raised square button caps
+  const { chassisGeo, wideBtnGeo, smallBtnGeo, channelBtnGeo } = useMemo(() => {
+    const makeBevelBox = (w: number, h: number, d: number, r = 0.015, b = 0.012) => {
+      const hw = w / 2 - b;
+      const hh = h / 2 - b;
+      const s = new THREE.Shape();
+      s.moveTo(-hw + r, -hh);
+      s.lineTo(hw - r, -hh);
+      s.quadraticCurveTo(hw, -hh, hw, -hh + r);
+      s.lineTo(hw, hh - r);
+      s.quadraticCurveTo(hw, hh, hw - r, hh);
+      s.lineTo(-hw + r, hh);
+      s.quadraticCurveTo(-hw, hh, -hw, hh - r);
+      s.lineTo(-hw, -hh + r);
+      s.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
+      const geo = new THREE.ExtrudeGeometry(s, {
+        depth: d,
+        bevelEnabled: true,
+        bevelThickness: b,
+        bevelSize: b,
+        bevelSegments: 2,
+      });
+      geo.center();
+      return geo;
+    };
+    return {
+      chassisGeo: makeBevelBox(4.2, 0.84, 1.98, 0.025, 0.02),
+      wideBtnGeo: makeBevelBox(0.24, 0.185, 0.036, 0.01, 0.008),
+      smallBtnGeo: makeBevelBox(0.145, 0.032, 0.026, 0.005, 0.005),
+      channelBtnGeo: makeBevelBox(0.36, 0.032, 0.026, 0.005, 0.005),
+    };
+  }, []);
+
   return (
     <group ref={deckRef} position={[0, -3.6, -0.7]}>
-      {/* Main brushed charcoal anodized metal chassis */}
-      <mesh position={[0, 0, -0.62]} castShadow receiveShadow>
-        <boxGeometry args={[4.2, 0.84, 2.04]} />
-        <meshPhysicalMaterial
-          color="#1f1f23"
-          roughness={0.46}
-          roughnessMap={brushedPbr.roughnessMap}
-          normalMap={brushedPbr.normalMap}
-          normalScale={new THREE.Vector2(0.18, 0.18)}
-          metalness={0.58}
-          clearcoat={0.18}
-          clearcoatRoughness={0.44}
-        />
-      </mesh>
+      {/* Chamfered dark brushed gunmetal anodized aluminum chassis (#1b1b1e, metalness 0.65, roughness 0.42) */}
+      <mesh geometry={chassisGeo} material={brushedMetalMat} position={[0, 0, -0.62]} castShadow receiveShadow />
 
-      {/* 14 slotted rear top cooling vents matching Sharp VC-779E target photo */}
+      {/* 14 subtle recessed top ventilation slots */}
       {Array.from({ length: 14 }, (_, i) => (
-        <mesh key={`vent-${i}`} position={[-1.42 + i * 0.14, 0.422, -0.82]}>
-          <boxGeometry args={[0.062, 0.008, 0.46]} />
-          <meshStandardMaterial color="#09090b" roughness={0.94} metalness={0.1} />
+        <mesh key={`vent-${i}`} position={[-1.42 + i * 0.14, 0.424, -0.82]}>
+          <boxGeometry args={[0.058, 0.008, 0.46]} />
+          <meshStandardMaterial color="#09090b" roughness={0.94} metalness={0.12} />
         </mesh>
       ))}
 
-      {/* Recessed top seam bevel */}
-      <mesh position={[0, 0.425, 0.38]}>
-        <boxGeometry args={[4.22, 0.025, 0.08]} />
+      {/* Upper front fascia bevel plate */}
+      <mesh position={[0, 0.225, 0.415]} receiveShadow>
+        <boxGeometry args={[4.2, 0.355, 0.055]} />
         <meshPhysicalMaterial
-          color="#161619"
-          roughness={0.34}
-          normalMap={brushedPbr.normalMap}
+          color="#1e1e22"
+          roughnessMap={plasticPbr.roughnessMap}
+          normalMap={plasticPbr.normalMap}
           normalScale={new THREE.Vector2(0.14, 0.14)}
-          metalness={0.58}
-        />
-      </mesh>
-
-      {/* Upper front molded fascia plate */}
-      <mesh position={[0, 0.225, 0.42]} receiveShadow>
-        <boxGeometry args={[4.22, 0.36, 0.06]} />
-        <meshPhysicalMaterial
-          color="#212126"
           roughness={0.4}
-          roughnessMap={plasticPbr.roughnessMap}
-          normalMap={plasticPbr.normalMap}
-          normalScale={new THREE.Vector2(0.16, 0.16)}
-          metalness={0.38}
-          clearcoat={0.24}
-          clearcoatRoughness={0.38}
+          metalness={0.46}
+          clearcoat={0.28}
+          clearcoatRoughness={0.34}
         />
       </mesh>
 
-      {/* Iconic metallic champagne-gold horizontal trim bar dividing upper & lower deck */}
-      <mesh position={[0, 0.036, 0.458]}>
-        <boxGeometry args={[4.22, 0.026, 0.022]} />
+      {/* Thin protruding metallic gold/brass horizontal accent trim strip */}
+      <mesh position={[0, 0.036, 0.456]}>
+        <boxGeometry args={[4.21, 0.024, 0.028]} />
         <meshStandardMaterial
-          color="#d8c392"
-          roughness={0.2}
-          metalness={0.96}
-          envMapIntensity={1.4}
+          color="#d8c188"
+          roughness={0.22}
+          metalness={0.95}
+          envMapIntensity={1.25}
         />
       </mesh>
 
-      {/* Lower front charcoal fascia with full VC-779E silk-screen */}
-      <mesh position={[0, -0.175, 0.42]} receiveShadow>
-        <boxGeometry args={[4.22, 0.4, 0.06]} />
+      {/* Lower front charcoal fascia with crisp balanced silk-screen */}
+      <mesh position={[0, -0.175, 0.415]} receiveShadow>
+        <boxGeometry args={[4.2, 0.395, 0.055]} />
         <meshPhysicalMaterial
-          color="#1a1a1f"
-          roughness={0.52}
+          color="#1b1b1e"
           roughnessMap={plasticPbr.roughnessMap}
           normalMap={plasticPbr.normalMap}
-          normalScale={new THREE.Vector2(0.16, 0.16)}
-          metalness={0.28}
+          normalScale={new THREE.Vector2(0.14, 0.14)}
+          roughness={0.44}
+          metalness={0.38}
         />
       </mesh>
-      <mesh position={[0, -0.175, 0.451]}>
-        <planeGeometry args={[4.2, 0.39]} />
+      <mesh position={[0, -0.175, 0.444]}>
+        <planeGeometry args={[4.16, 0.388]} />
         <meshStandardMaterial
           map={lowerTex}
-          roughness={0.5}
+          roughness={0.48}
           roughnessMap={brushedPbr.roughnessMap}
           metalness={0.28}
         />
       </mesh>
 
-      {/* Lower recessed plinth lip & dark rubber feet (bottom sits flush at local y = -0.47 -> world y = -1.29!) */}
-      <mesh position={[0, -0.40, 0.36]}>
-        <boxGeometry args={[4.02, 0.05, 1.9]} />
-        <meshStandardMaterial color="#101013" roughness={0.68} metalness={0.35} />
-      </mesh>
-      {[-1.75, 1.75].map((fx, i) => (
-        <mesh key={i} position={[fx, -0.44, 0.05]} castShadow>
-          <cylinderGeometry args={[0.16, 0.18, 0.06, 20]} />
-          <meshStandardMaterial color="#0b0b0e" roughness={0.72} />
+      {/* Clean tucked dark rubber corner feet (ZERO protruding shelf/plane under the VCR!) */}
+      {[
+        [-1.72, -0.44, -1.25],
+        [1.72, -0.44, -1.25],
+        [-1.72, -0.44, 0.08],
+        [1.72, -0.44, 0.08],
+      ].map(([fx, fy, fz], i) => (
+        <mesh key={`foot-${i}`} position={[fx, fy, fz]}>
+          <cylinderGeometry args={[0.15, 0.17, 0.055, 20]} />
+          <meshStandardMaterial color="#121215" roughness={0.76} metalness={0.08} />
         </mesh>
       ))}
 
       {/* Upper Left VHS badge */}
-      <mesh position={[-1.88, 0.24, 0.452]}>
+      <mesh position={[-1.88, 0.24, 0.446]}>
         <planeGeometry args={[0.34, 0.2]} />
-        <meshStandardMaterial map={vhsBadgeTex} roughness={0.44} metalness={0.22} />
+        <meshStandardMaterial map={vhsBadgeTex} roughness={0.42} metalness={0.24} />
       </mesh>
 
-      {/* Dark recessed cassette slot cavity (interior depth visible behind glass flap!) */}
-      <mesh position={[-0.74, 0.23, 0.432]}>
-        <boxGeometry args={[1.90, 0.29, 0.06]} />
-        <meshStandardMaterial color="#060608" roughness={0.96} />
+      {/* Physically recessed 3D cassette door bezel frame (top, bottom, left, right rails) */}
+      <group position={[-0.74, 0.23, 0.446]}>
+        <mesh position={[0, 0.154, 0.008]} material={brushedMetalMat}>
+          <boxGeometry args={[1.98, 0.022, 0.032]} />
+        </mesh>
+        <mesh position={[0, -0.154, 0.008]} material={brushedMetalMat}>
+          <boxGeometry args={[1.98, 0.022, 0.032]} />
+        </mesh>
+        <mesh position={[-0.98, 0, 0.008]} material={brushedMetalMat}>
+          <boxGeometry args={[0.024, 0.33, 0.032]} />
+        </mesh>
+        <mesh position={[0.98, 0, 0.008]} material={brushedMetalMat}>
+          <boxGeometry args={[0.024, 0.33, 0.032]} />
+        </mesh>
+      </group>
+
+      {/* Deep recessed cassette slot cavity */}
+      <mesh position={[-0.74, 0.23, 0.415]}>
+        <boxGeometry args={[1.92, 0.29, 0.05]} />
+        <meshStandardMaterial color="#08080a" roughness={0.95} />
       </mesh>
 
-      {/* Hinged glossy smoked-glass cassette door with gold HQ & SHARPVISION */}
-      <group ref={doorRef} position={[-0.74, 0.37, 0.455]}>
+      {/* Hinged glossy smoked-glass cassette door with crisp silkscreened gold HQ & SHARPVISION */}
+      <group ref={doorRef} position={[-0.74, 0.37, 0.444]}>
         <group position={[0, -0.14, 0]}>
           <mesh>
-            <boxGeometry args={[1.88, 0.27, 0.022]} />
+            <boxGeometry args={[1.9, 0.275, 0.018]} />
             <meshPhysicalMaterial
               map={flapTex}
               transparent
-              opacity={0.94}
-              roughness={0.05}
+              opacity={0.95}
+              roughness={0.07}
               metalness={0.2}
               clearcoat={1.0}
               clearcoatRoughness={0.05}
-              reflectivity={0.98}
+              reflectivity={0.96}
             />
           </mesh>
         </group>
       </group>
 
-      {/* Center-right multi-system matrix indicator panel (AUTO/PAL/SECAM/MESECAM/NTSC) */}
-      <mesh position={[0.48, 0.25, 0.452]}>
-        <planeGeometry args={[0.66, 0.245]} />
-        <meshStandardMaterial map={matrixTex} roughness={0.32} metalness={0.28} />
+      {/* Center-right multi-system matrix indicator panel (clears 3D cassette door frame cleanly!) */}
+      <mesh position={[0.56, 0.25, 0.446]}>
+        <planeGeometry args={[0.58, 0.24]} />
+        <meshStandardMaterial map={matrixTex} roughness={0.34} metalness={0.26} />
       </mesh>
 
-      {/* Upper-right recessed red LED/VFD digital display readout */}
-      <mesh position={[1.44, 0.25, 0.448]}>
-        <boxGeometry args={[1.18, 0.255, 0.02]} />
-        <meshStandardMaterial color="#0e0303" roughness={0.18} metalness={0.38} />
+      {/* Physically recessed VFD display bezel frame */}
+      <group position={[1.48, 0.25, 0.446]}>
+        <mesh position={[0, 0.132, 0.012]} material={brushedMetalMat}>
+          <boxGeometry args={[1.18, 0.018, 0.032]} />
+        </mesh>
+        <mesh position={[0, -0.132, 0.012]} material={brushedMetalMat}>
+          <boxGeometry args={[1.18, 0.018, 0.032]} />
+        </mesh>
+        <mesh position={[-0.58, 0, 0.012]} material={brushedMetalMat}>
+          <boxGeometry args={[0.02, 0.28, 0.032]} />
+        </mesh>
+        <mesh position={[0.58, 0, 0.012]} material={brushedMetalMat}>
+          <boxGeometry args={[0.02, 0.28, 0.032]} />
+        </mesh>
+      </group>
+
+      {/* Dark VFD interior backing seated strictly IN FRONT of upper fascia (z=0.4425) */}
+      <mesh position={[1.48, 0.25, 0.445]}>
+        <boxGeometry args={[1.14, 0.25, 0.004]} />
+        <meshStandardMaterial color="#0e0605" roughness={0.4} metalness={0.2} />
       </mesh>
-      <mesh position={[1.44, 0.25, 0.459]}>
-        <planeGeometry args={[1.14, 0.23]} />
+      {/* Crisp red/amber 7-segment VFD display (now cleanly visible behind smoked glass!) */}
+      <mesh position={[1.48, 0.25, 0.45]}>
+        <planeGeometry args={[1.12, 0.228]} />
         <meshStandardMaterial
           map={vfdTex}
           emissiveMap={vfdTex}
-          emissive="#ff3d28"
-          emissiveIntensity={playing ? 2.15 : 1.35}
-          roughness={0.06}
-          metalness={0.08}
+          emissive="#ff462c"
+          emissiveIntensity={playing ? 1.48 : 0.92}
+          roughness={0.18}
+          metalness={0.05}
         />
       </mesh>
-      {/* Zero-addon additive soft phosphor bloom halo hovering over VFD readout */}
-      <mesh position={[1.44, 0.25, 0.478]}>
-        <planeGeometry args={[1.76, 0.56]} />
+      {/* Recessed smoked glossy acrylic cover in front of VFD digits */}
+      <mesh position={[1.48, 0.25, 0.457]}>
+        <planeGeometry args={[1.14, 0.244]} />
+        <meshPhysicalMaterial
+          color="#160a0a"
+          transparent
+          opacity={0.2}
+          roughness={0.06}
+          metalness={0.05}
+          clearcoat={1.0}
+          clearcoatRoughness={0.04}
+          reflectivity={0.96}
+          depthWrite={false}
+        />
+      </mesh>
+      {/* Tight subtle phosphor glow hugging display window (replaces foggy oversized halo!) */}
+      <mesh position={[1.48, 0.25, 0.461]}>
+        <planeGeometry args={[1.18, 0.28]} />
         <meshBasicMaterial
           map={vfdGlowTex}
           transparent
-          opacity={playing ? 0.62 : 0.36}
+          opacity={playing ? 0.19 : 0.1}
           blending={THREE.AdditiveBlending}
           depthWrite={false}
         />
       </mesh>
 
       {/* Under-display control strip labels (TIME, CLOCK, RESET, MEMORY, CHANNEL) */}
-      <mesh position={[1.12, 0.088, 0.452]}>
-        <planeGeometry args={[1.76, 0.07]} />
-        <meshStandardMaterial map={upperBarTex} roughness={0.44} metalness={0.25} />
+      <mesh position={[1.12, 0.094, 0.445]}>
+        <planeGeometry args={[1.76, 0.066]} />
+        <meshStandardMaterial map={upperBarTex} roughness={0.44} metalness={0.24} />
       </mesh>
-      {/* Glowing tiny red TIME LED dot + soft additive halo */}
-      <mesh position={[0.56, 0.095, 0.458]}>
-        <sphereGeometry args={[0.015, 10, 10]} />
+      {/* Tight red TIME LED dot + restrained glow */}
+      <mesh position={[0.56, 0.098, 0.452]}>
+        <sphereGeometry args={[0.013, 12, 12]} />
         <meshStandardMaterial
-          color="#ff4834"
+          color="#ff4c36"
           emissive="#ff2a18"
-          emissiveIntensity={visible ? 2.8 : 0.3}
+          emissiveIntensity={visible ? 1.6 : 0.2}
         />
       </mesh>
       {visible && (
-        <mesh position={[0.56, 0.095, 0.476]}>
-          <planeGeometry args={[0.14, 0.14]} />
+        <mesh position={[0.56, 0.098, 0.464]}>
+          <planeGeometry args={[0.065, 0.065]} />
           <meshBasicMaterial
             map={ledGlowTex}
             transparent
-            opacity={0.75}
+            opacity={0.28}
             blending={THREE.AdditiveBlending}
             depthWrite={false}
           />
         </mesh>
       )}
-      {/* Tactile slim dark rocker keys under display */}
+      {/* Raised beveled dark matte control buttons under display (TIME, CLOCK, RESET, MEMORY, CHANNEL) */}
       {[0.46, 0.62, 0.96, 1.19, 1.42, 1.76].map((kx, i) => (
-        <mesh key={i} position={[kx, 0.06, 0.46]}>
-          <boxGeometry args={[i === 5 ? 0.36 : 0.14, 0.026, 0.028]} />
-          <meshStandardMaterial color="#23242a" roughness={0.34} metalness={0.55} />
+        <mesh
+          key={i}
+          geometry={i === 5 ? channelBtnGeo : smallBtnGeo}
+          position={[kx, 0.06, 0.456]}
+        >
+          <meshPhysicalMaterial
+            color="#202126"
+            roughness={0.38}
+            metalness={0.48}
+            clearcoat={0.24}
+            clearcoatRoughness={0.34}
+          />
         </mesh>
       ))}
 
-      {/* Glowing red OPERATE LED bar slit + additive halo above OPERATE button */}
-      <mesh position={[-1.82, -0.028, 0.458]}>
-        <boxGeometry args={[0.14, 0.016, 0.012]} />
+      {/* Tight red OPERATE LED bar slit + restrained glow */}
+      <mesh position={[-1.82, -0.028, 0.452]}>
+        <boxGeometry args={[0.135, 0.014, 0.012]} />
         <meshStandardMaterial
           color="#ff4c38"
           emissive="#ff2a18"
-          emissiveIntensity={visible ? 2.9 : 0.25}
+          emissiveIntensity={visible ? 1.65 : 0.2}
         />
       </mesh>
       {visible && (
-        <mesh position={[-1.82, -0.028, 0.474]}>
-          <planeGeometry args={[0.32, 0.14]} />
+        <mesh position={[-1.82, -0.028, 0.462]}>
+          <planeGeometry args={[0.18, 0.075]} />
           <meshBasicMaterial
             map={ledGlowTex}
             transparent
-            opacity={0.68}
+            opacity={0.26}
             blending={THREE.AdditiveBlending}
             depthWrite={false}
           />
         </mesh>
       )}
 
-      {/* Lower-left tactile square OPERATE & EJECT buttons */}
-      <mesh ref={operateBtnRef} position={[-1.82, -0.16, 0.468]}>
-        <boxGeometry args={[0.24, 0.19, 0.04]} />
-        <meshPhysicalMaterial
-          map={operateTex}
-          roughness={0.36}
-          metalness={0.35}
-          clearcoat={0.28}
-        />
-      </mesh>
-      <mesh
+      {/* Raised beveled square OPERATE & EJECT buttons with specular edge bevels */}
+      <group ref={operateBtnRef} position={[-1.82, -0.16, 0.464]}>
+        <mesh geometry={wideBtnGeo}>
+          <meshPhysicalMaterial
+            color="#222328"
+            roughness={0.42}
+            metalness={0.38}
+            clearcoat={0.22}
+            clearcoatRoughness={0.36}
+          />
+        </mesh>
+        <mesh position={[0, 0, 0.027]}>
+          <planeGeometry args={[0.21, 0.16]} />
+          <meshStandardMaterial map={operateTex} roughness={0.48} metalness={0.2} />
+        </mesh>
+      </group>
+
+      <group
         ref={ejectBtnRef}
-        position={[-1.55, -0.16, 0.468]}
+        position={[-1.55, -0.16, 0.464]}
         onClick={(e) => {
           if (onEjectClick && playing) {
             e.stopPropagation();
@@ -731,14 +821,20 @@ export const VcrModel: React.FC<VcrModelProps> = ({
           document.body.style.cursor = 'default';
         }}
       >
-        <boxGeometry args={[0.24, 0.19, 0.04]} />
-        <meshPhysicalMaterial
-          map={ejectTex}
-          roughness={0.36}
-          metalness={0.35}
-          clearcoat={0.28}
-        />
-      </mesh>
+        <mesh geometry={wideBtnGeo}>
+          <meshPhysicalMaterial
+            color="#222328"
+            roughness={0.42}
+            metalness={0.38}
+            clearcoat={0.22}
+            clearcoatRoughness={0.36}
+          />
+        </mesh>
+        <mesh position={[0, 0, 0.027]}>
+          <planeGeometry args={[0.21, 0.16]} />
+          <meshStandardMaterial map={ejectTex} roughness={0.48} metalness={0.2} />
+        </mesh>
+      </group>
     </group>
   );
 };

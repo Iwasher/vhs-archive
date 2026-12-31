@@ -10,7 +10,7 @@ export const DEFAULT_SETTINGS: ArchiveSettings = {
   footerRightText: 'HI-FI / NTSC',
   categories: ['1950s', '1960s', '1970s', '1980s', '1990s–00s'],
   defaultCaseStyle: 'slipcase',
-  shelfViewMode: 'wave',
+  shelfViewMode: 'shelf',
   enableParallax: true,
   enablePlayAnimation: true,
   wearLevel: 0.72,

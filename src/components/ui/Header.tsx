@@ -1,10 +1,10 @@
 import React from 'react';
-import type { ArchiveSettings, ShelfViewMode } from '../../types/vhs';
+import type { ArchiveSettings } from '../../types/vhs';
 
 interface HeaderProps {
   settings: ArchiveSettings;
-  viewMode: ShelfViewMode;
-  onChangeViewMode: (mode: ShelfViewMode) => void;
+  parallaxIntensity: number;
+  onChangeParallaxIntensity: (val: number) => void;
   onOpenSettings: () => void;
   onOpenLibrary: () => void;
   onOpenAdd: () => void;
@@ -12,15 +12,17 @@ interface HeaderProps {
 
 export const Header: React.FC<HeaderProps> = ({
   settings,
-  viewMode,
-  onChangeViewMode,
+  parallaxIntensity,
+  onChangeParallaxIntensity,
   onOpenSettings,
   onOpenLibrary,
   onOpenAdd,
 }) => {
+  const pct = Math.round(parallaxIntensity * 100);
+
   return (
     <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex h-16 items-center justify-between px-6 sm:px-8">
-      {/* Left minimal wordmark & text nav (matching DISC™ reference) */}
+      {/* Left minimal wordmark & text nav */}
       <div className="pointer-events-auto flex items-center gap-5">
         <span className="text-[13px] font-bold tracking-[0.04em] text-white">
           {settings.brandTitle || 'VHS™'}
@@ -78,30 +80,25 @@ export const Header: React.FC<HeaderProps> = ({
         )}
       </div>
 
-      {/* Right Wave | Shelf view mode switch */}
-      <div className="pointer-events-auto flex items-center border border-white/18 bg-black/75 p-0.5 backdrop-blur-sm">
-        <button
-          id="btn-view-wave"
-          type="button"
-          onClick={() => onChangeViewMode('wave')}
-          className={[
-            'px-3 py-1 text-[10px] font-medium tracking-[0.06em] transition-colors',
-            viewMode === 'wave' ? 'bg-white/16 text-white' : 'text-white/45 hover:text-white/80',
-          ].join(' ')}
+      {/* Right minimal OLED Parallax Intensity slider (0%–100%, persisted in localStorage) */}
+      <div className="pointer-events-auto flex items-center gap-2.5 border border-white/18 bg-black/80 px-3 py-1.5 backdrop-blur-sm">
+        <label
+          htmlFor="slider-parallax"
+          className="font-mono text-[9px] uppercase tracking-[0.16em] text-white/50"
         >
-          Wave
-        </button>
-        <button
-          id="btn-view-shelf"
-          type="button"
-          onClick={() => onChangeViewMode('shelf')}
-          className={[
-            'px-3 py-1 text-[10px] font-medium tracking-[0.06em] transition-colors',
-            viewMode === 'shelf' ? 'bg-white/16 text-white' : 'text-white/45 hover:text-white/80',
-          ].join(' ')}
-        >
-          Shelf
-        </button>
+          Parallax
+        </label>
+        <input
+          id="slider-parallax"
+          type="range"
+          min={0}
+          max={100}
+          step={1}
+          value={pct}
+          onChange={(e) => onChangeParallaxIntensity(Number(e.target.value) / 100)}
+          className="h-[2px] w-20 cursor-pointer appearance-none bg-white/25 accent-white"
+        />
+        <span className="w-7 text-right font-mono text-[9px] text-white/75">{pct}%</span>
       </div>
     </header>
   );

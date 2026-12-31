@@ -1,19 +1,18 @@
 import React from 'react';
 import { Environment, Lightformer } from '@react-three/drei';
-import type { AlcoveSceneMode } from './WalnutAlcove';
+
+export type LightingSceneMode = 'shelf' | 'focus' | 'vcr';
 
 interface StudioLightingProps {
-  mode: AlcoveSceneMode;
+  mode: LightingSceneMode;
   vcrPlaying?: boolean;
 }
 
 /**
- * Photorealistic warm tungsten retro lighting rig with ZERO post-processing addons:
- * - Warm directional tungsten key casting soft PCF shadows
- * - Grazing amber shelf/alcove point lights
- * - Subtle cool-neutral edge rim light separating dark molded plastic & spines from pure #000000 black
- * - Localized red VFD pointLight spill onto the Sharp VC-779E faceplate & champagne-gold trim
- * - 1-frame baked PMREM Lightformer strips for realistic clearcoat/acrylic reflections
+ * Controlled OLED-black studio lighting rig with baked PMREM Environment:
+ * - Pure #000000 background stays untouched while subtle ~0.45-intensity softbox PMREM
+ *   environment reflections pick out brushed aluminum, beveled edges, and acrylic glass!
+ * - Tight, restrained red VFD/LED point lights with zero foggy faceplate wash.
  */
 export const StudioLighting: React.FC<StudioLightingProps> = ({
   mode,
@@ -21,19 +20,16 @@ export const StudioLighting: React.FC<StudioLightingProps> = ({
 }) => {
   const isVcr = mode === 'vcr';
   const isFocus = mode === 'focus';
-  const isShelf = mode === 'shelf';
-
-  const envIntensity = isVcr ? 0.92 : isFocus ? 1.02 : isShelf ? 0.88 : 0.96;
 
   return (
     <>
-      <ambientLight intensity={isFocus ? 0.24 : 0.2} color="#e8ceb0" />
+      <ambientLight intensity={isFocus ? 0.34 : isVcr ? 0.32 : 0.28} color="#f0e8dc" />
 
-      {/* Warm tungsten overhead lamp key light with crisp soft shadows */}
+      {/* Crisp overhead studio softbox key */}
       <directionalLight
-        position={isShelf ? [0.6, 4.4, 3.8] : isVcr ? [1.2, 3.8, 3.6] : [2.8, 4.8, 4.4]}
-        intensity={isFocus ? 2.15 : isShelf ? 2.05 : 1.95}
-        color="#ffdfb3"
+        position={isFocus ? [2.2, 4.4, 4.2] : isVcr ? [1.2, 3.8, 3.8] : [0.8, 4.4, 4.2]}
+        intensity={isFocus ? 1.95 : isVcr ? 1.65 : 1.85}
+        color="#fff0dc"
         castShadow
         shadow-mapSize={[1024, 1024]}
         shadow-camera-near={0.5}
@@ -47,154 +43,135 @@ export const StudioLighting: React.FC<StudioLightingProps> = ({
         shadow-radius={3}
       />
 
-      {/* Cool-neutral left edge rim light giving dark cardboard & plastic clean separation */}
+      {/* Cool-neutral left rim separating dark gunmetal/ABS silhouettes from pure #000000 */}
       <directionalLight
-        position={[-5.2, 2.8, -1.8]}
-        intensity={isFocus ? 1.45 : 1.25}
-        color="#d4e1f7"
+        position={[-5.2, 3.0, -1.6]}
+        intensity={isFocus ? 1.45 : isVcr ? 1.35 : 1.25}
+        color="#d8e5fb"
       />
 
-      {/* Warm grazing rim kicker from upper-right */}
+      {/* Warm grazing edge kicker from upper-right */}
       <directionalLight
-        position={[4.8, 1.4, 0.8]}
-        intensity={isFocus ? 1.25 : 0.95}
-        color="#ffd29a"
+        position={[4.8, 1.6, 1.0]}
+        intensity={isFocus ? 1.3 : 1.05}
+        color="#ffe1bd"
       />
 
-      {/* Low soft warm bounce illuminating worn bottom scuffs & molded front bevels */}
-      <directionalLight position={[0, -2.4, 4.2]} intensity={0.48} color="#f5cfa0" />
+      {/* Gentle under-fill catching back-shell chevron ribs, screw wells & VCR bottom markings */}
+      <directionalLight position={[0, -2.6, 4.4]} intensity={0.62} color="#f2e6d6" />
 
-      {/* Mode-specific warm rim pools */}
-      {mode === 'wave' && (
-        <>
-          <pointLight
-            position={[-0.8, -0.35, -2.85]}
-            intensity={6.4}
-            distance={11.5}
-            decay={2}
-            color="#ffb56b"
-          />
-          <pointLight
-            position={[2.2, 1.35, -1.25]}
-            intensity={6.2}
-            distance={10.5}
-            decay={2}
-            color="#ffd199"
-          />
-        </>
-      )}
-
+      {/* Mode-specific tight accent lights */}
       {mode === 'shelf' && (
         <pointLight
-          position={[0, 1.62, -0.55]}
-          intensity={12.5}
-          distance={7.8}
+          position={[0, 1.6, -0.45]}
+          intensity={10.5}
+          distance={7.5}
           decay={2}
-          color="#ffbb70"
+          color="#ffcf96"
         />
       )}
 
       {mode === 'focus' && (
         <>
           <pointLight
-            position={[3.05, 0.95, -0.85]}
-            intensity={6.5}
-            distance={6.2}
-            decay={2}
-            color="#ffbe76"
-          />
-          <pointLight
-            position={[-0.2, 0.5, 2.6]}
-            intensity={3.6}
+            position={[-0.2, 0.5, 2.8]}
+            intensity={3.4}
             distance={6.0}
             decay={2}
-            color="#ffe0be"
+            color="#fff0dc"
+          />
+          <pointLight
+            position={[0.4, -0.3, -2.8]}
+            intensity={3.8}
+            distance={6.0}
+            decay={2}
+            color="#e4ecfa"
           />
         </>
       )}
 
       {mode === 'vcr' && (
         <>
-          {/* Soft warm lamp illuminating VCR top vents & faceplate */}
+          {/* Soft front key highlighting brushed anodized aluminum & raised button bevels */}
           <pointLight
-            position={[-0.4, 1.38, 1.65]}
-            intensity={8.4}
-            distance={7.5}
-            decay={2}
-            color="#ffd4a3"
-          />
-          {/* Subtle top/rear warm rim separating VCR chassis from pure #000000 */}
-          <pointLight
-            position={[0.6, 1.15, -1.0]}
+            position={[-0.4, 1.4, 2.2]}
             intensity={5.4}
             distance={7.2}
             decay={2}
-            color="#ffba72"
+            color="#ffead2"
           />
-          {/* Localized warm-red VFD spill onto brushed dark metal & champagne-gold trim! */}
+          {/* Subtle top/rear rim separating chamfered top housing from #000000 */}
           <pointLight
-            position={[1.42, -0.54, 1.05]}
-            intensity={vcrPlaying ? 3.2 : 1.75}
-            distance={2.3}
+            position={[0.6, 1.3, -1.2]}
+            intensity={4.2}
+            distance={6.8}
             decay={2}
-            color="#ff3d2b"
+            color="#dce6f8"
           />
-          {/* Tiny warm-red OPERATE LED glow spill on lower-left pod */}
+          {/* Tight restrained red VFD spill (zero foggy halo!) */}
           <pointLight
-            position={[-1.82, -0.84, 0.98]}
-            intensity={0.45}
-            distance={0.9}
+            position={[1.44, -0.57, 0.94]}
+            intensity={vcrPlaying ? 0.85 : 0.42}
+            distance={1.25}
             decay={2}
-            color="#ff3526"
+            color="#ff4830"
+          />
+          {/* Tiny restrained OPERATE LED glint */}
+          <pointLight
+            position={[-1.82, -0.84, 0.92]}
+            intensity={0.22}
+            distance={0.6}
+            decay={2}
+            color="#ff422e"
           />
         </>
       )}
 
-      {/* Baked 1-frame warm PMREM studio reflections for glossy clearcoat, acrylic & brushed metal */}
-      <Environment resolution={256} frames={1} environmentIntensity={envIntensity}>
-        {/* Warm overhead tungsten strip */}
+      {/* Controlled low-intensity studio softbox PMREM Environment (~0.45) so dark metals & acrylic catch crisp highlights */}
+      <Environment resolution={256} frames={1} environmentIntensity={0.46}>
+        {/* Overhead softbox */}
         <Lightformer
           form="rect"
-          intensity={3.4}
-          color="#ffe2bd"
-          scale={[12, 1.6, 1]}
+          intensity={3.6}
+          color="#fff4e6"
+          scale={[12, 2.0, 1]}
           position={[0, 5.2, 3.0]}
-          rotation={[-Math.PI / 2.6, 0, 0]}
+          rotation={[-Math.PI / 2.4, 0, 0]}
         />
-        {/* Warm amber diagonal right specular panel */}
+        {/* Warm right specular strip */}
         <Lightformer
           form="rect"
-          intensity={2.9}
-          color="#ffc98a"
+          intensity={2.8}
+          color="#ffe0ba"
           scale={[1.8, 9, 1]}
-          position={[6.2, 1.0, 2.8]}
-          rotation={[0, -Math.PI / 2.25, 0.16]}
+          position={[6.2, 1.1, 2.8]}
+          rotation={[0, -Math.PI / 2.25, 0.14]}
         />
-        {/* Neutral-cool left rim strip */}
+        {/* Cool left rim strip */}
         <Lightformer
           form="rect"
-          intensity={2.3}
-          color="#cedfff"
-          scale={[1.6, 9, 1]}
+          intensity={2.6}
+          color="#d2e2ff"
+          scale={[1.8, 9, 1]}
           position={[-6.2, 1.1, -1.6]}
           rotation={[0, Math.PI / 2.1, -0.1]}
         />
-        {/* Crisp front specular bar (catches glossy cassette windows & VCR smoked door!) */}
+        {/* Crisp front highlight bar (catches cassette acrylic windows & VCR smoked VFD glass!) */}
         <Lightformer
           form="rect"
-          intensity={2.1}
-          color="#fff1dd"
-          scale={[6.5, 0.75, 1]}
-          position={[1.2, 2.3, 6.4]}
+          intensity={2.4}
+          color="#ffffff"
+          scale={[7, 0.85, 1]}
+          position={[1.0, 2.2, 6.2]}
           rotation={[0, Math.PI, 0]}
         />
-        {/* Warm walnut floor bounce */}
+        {/* Soft lower bounce catching bevels & bottom trim */}
         <Lightformer
           form="rect"
-          intensity={0.95}
-          color="#6e4a2e"
-          scale={[14, 3.2, 1]}
-          position={[0, -4.4, 2.0]}
+          intensity={1.1}
+          color="#d8d4ce"
+          scale={[14, 3.0, 1]}
+          position={[0, -4.4, 2.2]}
           rotation={[Math.PI / 2.1, 0, 0]}
         />
       </Environment>

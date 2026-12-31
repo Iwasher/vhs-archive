@@ -4,10 +4,9 @@ import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import gsap from 'gsap';
 import * as THREE from 'three';
-import type { ShelfViewMode, TextZoomZone, VhsEntry } from '../../types/vhs';
+import type { TextZoomZone, VhsEntry } from '../../types/vhs';
 import { setRendererAnisotropy } from '../../utils/textureCache';
-import { StudioLighting } from './StudioLighting';
-import type { AlcoveSceneMode } from './WalnutAlcove';
+import { StudioLighting, type LightingSceneMode } from './StudioLighting';
 import { VcrModel } from './VcrModel';
 import { CASE_D, CASE_H, CASE_W, VhsCaseModel } from './VhsCaseModel';
 
@@ -16,12 +15,12 @@ export type VcrPhase = 'idle' | 'eject' | 'align' | 'insert' | 'playing';
 export interface ArchiveStageProps {
   entries: VhsEntry[];
   activeIndex: number;
-  viewMode: ShelfViewMode;
   wearLevel: number;
-  enableParallax: boolean;
-  /** null = Browse carousel mode, string = Focus Mode on that entry ID */
+  /** 0 = parallax completely off / static camera, 1 = full damped perspective tilt/shift */
+  parallaxIntensity: number;
+  /** null = Browse Shelf mode, string = Focus Mode on that entry ID */
   focusedId: string | null;
-  /** 0 = closed, 1 = top flap/lid open + peek, 2 = box exited completely & bare tape centered */
+  /** 0 = closed, 1 = top flap/lid open + peek, 2 = box exited completely & bare horizontal tape centered */
   focusStep: 0 | 1 | 2;
   /** Active text zoom zone (null = centered Focus view) */
   zoomZone: TextZoomZone | null;
@@ -39,7 +38,7 @@ export interface ArchiveStageProps {
   onEjectVcr?: () => void;
 }
 
-// Zoomed-in Browse camera matching tight flowing wave curve
+// Shelf-only Browse camera
 const DEFAULT_BROWSE_CAM: [number, number, number] = [0, 0.22, 5.15];
 const DEFAULT_BROWSE_TARGET: [number, number, number] = [0, -0.04, 0];
 
@@ -69,23 +68,17 @@ const TEXT_ZONE_VIEWS: Record<
   cassetteEdge: { pos: [0.0, -1.25, 0.85], target: [0, -0.45, 0] },
 };
 
-// Cohesive sweeping wave pitch with clean clearance so angled boxes never clip each other
-const WAVE_SPACING = 0.88;
-
 interface RowItemProps {
   entry: VhsEntry;
   index: number;
   activeIndex: number;
   isHiddenAsHero: boolean;
   focusedId: string | null;
-  viewMode: ShelfViewMode;
   scrollRef: React.MutableRefObject<number>;
   mouseRef: React.MutableRefObject<{ x: number; y: number }>;
-  isInteractingRef: React.MutableRefObject<boolean>;
   wearLevel: number;
-  enableParallax: boolean;
-  onUnifiedSelect: (index: number, enterFocusIfActive: boolean) => void;
-  onHoverIntent: (index: number) => void;
+  parallaxIntensity: number;
+  onDirectSelect: (index: number, enterFocusIfActive: boolean) => void;
   onAnchorProject?: (worldPos: THREE.Vector3) => void;
 }
 
@@ -95,14 +88,11 @@ const RowItem: React.FC<RowItemProps> = ({
   activeIndex,
   isHiddenAsHero,
   focusedId,
-  viewMode,
   scrollRef,
   mouseRef,
-  isInteractingRef,
   wearLevel,
-  enableParallax,
-  onUnifiedSelect,
-  onHoverIntent,
+  parallaxIntensity,
+  onDirectSelect,
   onAnchorProject,
 }) => {
   const groupRef = useRef<THREE.Group>(null);
@@ -120,53 +110,25 @@ const RowItem: React.FC<RowItemProps> = ({
     const easedFocus = focus * focus * (3 - 2 * focus);
     const inFocusMode = Boolean(focusedId);
 
-    let targetX = 0;
-    let targetY = 0;
-    let targetZ = 0;
+    // Classic upright Shelf layout (permanently locked to Shelf-only format)
+    const pushOut =
+      diff === 0
+        ? 0
+        : Math.sign(diff) * (inFocusMode ? 1.15 : 0.88) * THREE.MathUtils.clamp(absDiff / 0.65, 0, 1);
+    const targetX = diff * 0.46 + pushOut;
+    const targetY = easedFocus * 0.08;
+    const targetZ = easedFocus * 0.94;
+
+    let targetRotY = THREE.MathUtils.lerp(Math.PI / 2, 0.12, easedFocus);
     let targetRotX = 0;
-    let targetRotY = 0;
-    let targetRotZ = 0;
-    let scaleTarget = 1;
+    const targetRotZ = THREE.MathUtils.lerp(0, 0.02, easedFocus);
+    const scaleTarget = THREE.MathUtils.lerp(0.95, 1.07, easedFocus);
 
-    if (viewMode === 'wave') {
-      // Tight, flowing S-curve wave formation with stepped Z depth so overlapping angled cases never clip
-      const neighborClear =
-        inFocusMode && absDiff > 0.08
-          ? Math.sign(diff) * 0.48
-          : absDiff > 0.25
-            ? Math.sign(diff) * 0.24 * easedFocus
-            : 0;
-
-      targetX = diff * WAVE_SPACING + neighborClear;
-      targetY = -diff * 0.2 + Math.sin(diff * 0.72) * 0.2 + easedFocus * 0.16;
-      // Clean stepped front-to-back Z depth ensures zero clipping between flanking angled boxes
-      targetZ = -diff * 0.14 - absDiff * 0.44 + easedFocus * 1.1;
-
-      const baseRotY = -0.52;
-      const heroRotY = -0.18;
-      targetRotY = THREE.MathUtils.lerp(baseRotY, heroRotY, easedFocus);
-      targetRotX = -0.07 + easedFocus * 0.04;
-      targetRotZ = THREE.MathUtils.lerp(0.14, 0.03, easedFocus);
-      scaleTarget = THREE.MathUtils.lerp(0.84, 1.04, easedFocus);
-    } else {
-      // Classic tight upright Shelf row
-      const pushOut =
-        diff === 0
-          ? 0
-          : Math.sign(diff) * (inFocusMode ? 1.15 : 0.88) * THREE.MathUtils.clamp(absDiff / 0.65, 0, 1);
-      targetX = diff * 0.46 + pushOut;
-      targetY = easedFocus * 0.08;
-      targetZ = easedFocus * 0.94;
-
-      targetRotY = THREE.MathUtils.lerp(Math.PI / 2, 0.12, easedFocus);
-      targetRotX = 0;
-      targetRotZ = THREE.MathUtils.lerp(0, 0.02, easedFocus);
-      scaleTarget = THREE.MathUtils.lerp(0.95, 1.07, easedFocus);
-    }
-
-    if (enableParallax && !inFocusMode) {
-      targetRotX += mouseRef.current.y * 0.04 * (0.35 + easedFocus * 0.65);
-      targetRotY += mouseRef.current.x * 0.075 * (0.35 + easedFocus * 0.65);
+    // Subtle per-tape perspective tilt driven strictly by parallaxIntensity (0% = static)
+    if (parallaxIntensity > 0.001 && !inFocusMode) {
+      const pWeight = parallaxIntensity * (0.35 + easedFocus * 0.65);
+      targetRotX += mouseRef.current.y * 0.085 * pWeight;
+      targetRotY += mouseRef.current.x * 0.15 * pWeight;
     }
 
     const smooth = 1 - Math.exp(-9.0 * delta);
@@ -190,19 +152,16 @@ const RowItem: React.FC<RowItemProps> = ({
 
   if (isHiddenAsHero) return null;
 
-  // Single unified dimming rule: darken every non-active tape!
   const shouldDim = Boolean(focusedId) || !isActive;
 
   return (
     <group
       ref={groupRef}
-      position={[index * WAVE_SPACING, -index * 0.22, -Math.abs(index) * 0.34]}
+      position={[index * 0.46 + (index === 0 ? 0 : Math.sign(index) * 0.88), 0, 0]}
       onPointerOver={(e) => {
-        if (focusedId || isInteractingRef.current) return;
+        if (focusedId) return;
         e.stopPropagation();
         document.body.style.cursor = 'pointer';
-        // Gently bring hovered tape into unified activeIndex ONLY when idle (never hijacks drag/wheel momentum!)
-        onHoverIntent(index);
       }}
       onPointerOut={(e) => {
         if (focusedId) return;
@@ -214,15 +173,11 @@ const RowItem: React.FC<RowItemProps> = ({
         entry={entry}
         wearLevel={wearLevel}
         dimmed={shouldDim}
-        shelfPeek={
-          !focusedId && viewMode === 'shelf' && isActive && entry.caseStyle === 'slipcase'
-            ? 0.45
-            : 0
-        }
+        shelfPeek={!focusedId && isActive && entry.caseStyle === 'slipcase' ? 0.45 : 0}
         useGsap={true}
         onSelect={() => {
           if (focusedId) return;
-          onUnifiedSelect(index, isActive);
+          onDirectSelect(index, isActive);
         }}
       />
     </group>
@@ -233,16 +188,13 @@ interface InnerStageProps extends ArchiveStageProps {
   targetScrollRef: React.MutableRefObject<number>;
   scrollRef: React.MutableRefObject<number>;
   mouseRef: React.MutableRefObject<{ x: number; y: number }>;
-  isDraggingRef: React.MutableRefObject<boolean>;
-  isInteractingRef: React.MutableRefObject<boolean>;
 }
 
 const InnerStage: React.FC<InnerStageProps> = ({
   entries,
   activeIndex,
-  viewMode,
   wearLevel,
-  enableParallax,
+  parallaxIntensity,
   focusedId,
   focusStep,
   zoomZone,
@@ -257,8 +209,6 @@ const InnerStage: React.FC<InnerStageProps> = ({
   targetScrollRef,
   scrollRef,
   mouseRef,
-  isDraggingRef,
-  isInteractingRef,
 }) => {
   const { camera, gl, size } = useThree();
   const controlsRef = useRef<OrbitControlsImpl>(null);
@@ -267,6 +217,7 @@ const InnerStage: React.FC<InnerStageProps> = ({
   const lastReportedIdx = useRef(activeIndex);
   const camTween = useRef<gsap.core.Tween | null>(null);
   const tgtTween = useRef<gsap.core.Tween | null>(null);
+  const isTransitioningCamRef = useRef(false);
 
   const focusedEntry = focusedId ? entries.find((e) => e.id === focusedId) || null : null;
 
@@ -274,35 +225,12 @@ const InnerStage: React.FC<InnerStageProps> = ({
     setRendererAnisotropy(gl);
   }, [gl]);
 
-  // Keep continuous scroll target 100% synchronized with external activeIndex updates
   useEffect(() => {
-    if (!isDraggingRef.current && !isInteractingRef.current) {
-      targetScrollRef.current = activeIndex;
-    }
+    targetScrollRef.current = activeIndex;
     lastReportedIdx.current = activeIndex;
-  }, [activeIndex, targetScrollRef, isDraggingRef, isInteractingRef]);
+  }, [activeIndex, targetScrollRef]);
 
-  // Pull background shelf smoothly outward & back during Focus Mode
-  useEffect(() => {
-    if (!bgGroupRef.current) return;
-    gsap.to(bgGroupRef.current.position, {
-      z: focusedEntry ? -3.2 : 0,
-      y: focusedEntry ? 0.14 : 0,
-      duration: 0.8,
-      ease: 'power3.inOut',
-      overwrite: 'auto',
-    });
-    gsap.to(bgGroupRef.current.scale, {
-      x: focusedEntry ? 0.82 : 1,
-      y: focusedEntry ? 0.82 : 1,
-      z: focusedEntry ? 0.82 : 1,
-      duration: 0.8,
-      ease: 'power3.inOut',
-      overwrite: 'auto',
-    });
-  }, [focusedEntry]);
-
-  // Camera choreography: Browse -> Focus Box -> Bare Centered Tape -> Sharp VC-779E
+  // Camera choreography: Browse Shelf -> Focus Box -> Bare Horizontal Cassette -> Sharp VC-779E
   useEffect(() => {
     camTween.current?.kill();
     tgtTween.current?.kill();
@@ -335,12 +263,16 @@ const InnerStage: React.FC<InnerStageProps> = ({
       }
     }
 
+    isTransitioningCamRef.current = true;
     camTween.current = gsap.to(camera.position, {
       x: pos[0],
       y: pos[1],
       z: pos[2],
-      duration: focusedEntry ? 0.78 : 0.74,
+      duration: focusedEntry ? 0.78 : 0.72,
       ease: 'power3.inOut',
+      onComplete: () => {
+        isTransitioningCamRef.current = false;
+      },
     });
 
     if (controlsRef.current) {
@@ -348,7 +280,7 @@ const InnerStage: React.FC<InnerStageProps> = ({
         x: target[0],
         y: target[1],
         z: target[2],
-        duration: focusedEntry ? 0.78 : 0.74,
+        duration: focusedEntry ? 0.78 : 0.72,
         ease: 'power3.inOut',
         onUpdate: () => controlsRef.current?.update(),
       });
@@ -370,10 +302,10 @@ const InnerStage: React.FC<InnerStageProps> = ({
     );
     gsap.fromTo(
       heroGroupRef.current.rotation,
-      { y: viewMode === 'wave' ? -0.32 : 0.22 },
+      { y: 0.22 },
       { y: 0, duration: 0.75, ease: 'power3.out' }
     );
-  }, [focusedEntry, viewMode]);
+  }, [focusedEntry]);
 
   const handleAnchorProject = (worldPos: THREE.Vector3) => {
     const el = calloutAnchorRef.current;
@@ -391,31 +323,42 @@ const InnerStage: React.FC<InnerStageProps> = ({
     const maxIdx = Math.max(0, entries.length - 1);
     targetScrollRef.current = THREE.MathUtils.clamp(targetScrollRef.current, -0.15, maxIdx + 0.15);
 
-    const damping = isDraggingRef.current ? 18 : 8.0;
     scrollRef.current = THREE.MathUtils.lerp(
       scrollRef.current,
       targetScrollRef.current,
-      1 - Math.exp(-damping * delta)
+      1 - Math.exp(-8.5 * delta)
     );
 
-    // Sync unified activeIndex state smoothly whenever wheel/drag crosses nearest tape
     const rounded = THREE.MathUtils.clamp(Math.round(scrollRef.current), 0, maxIdx);
     if (rounded !== lastReportedIdx.current && entries.length > 0) {
       lastReportedIdx.current = rounded;
       onActiveIndexChange(rounded);
     }
 
+    const smooth = 1 - Math.exp(-5.5 * delta);
+    // Damped 3D camera perspective parallax driven strictly by cursor coords * parallaxIntensity (0 = static)
+    if (!isTransitioningCamRef.current) {
+      const targetCamX = DEFAULT_BROWSE_CAM[0] + mouseRef.current.x * 0.62 * parallaxIntensity;
+      const targetCamY = DEFAULT_BROWSE_CAM[1] - mouseRef.current.y * 0.36 * parallaxIntensity;
+      camera.position.x = THREE.MathUtils.lerp(camera.position.x, targetCamX, smooth);
+      camera.position.y = THREE.MathUtils.lerp(camera.position.y, targetCamY, smooth);
+      camera.position.z = THREE.MathUtils.lerp(camera.position.z, DEFAULT_BROWSE_CAM[2], smooth);
+      camera.lookAt(
+        DEFAULT_BROWSE_TARGET[0] + mouseRef.current.x * 0.16 * parallaxIntensity,
+        DEFAULT_BROWSE_TARGET[1] - mouseRef.current.y * 0.08 * parallaxIntensity,
+        DEFAULT_BROWSE_TARGET[2]
+      );
+    }
+
     if (bgGroupRef.current) {
-      const targetRx = enableParallax ? mouseRef.current.y * 0.02 : 0;
-      const targetRy = enableParallax ? mouseRef.current.x * 0.026 : 0;
-      const smooth = 1 - Math.exp(-5 * delta);
+      const targetRx = mouseRef.current.y * 0.045 * parallaxIntensity;
+      const targetRy = mouseRef.current.x * 0.06 * parallaxIntensity;
       bgGroupRef.current.rotation.x = THREE.MathUtils.lerp(bgGroupRef.current.rotation.x, targetRx, smooth);
       bgGroupRef.current.rotation.y = THREE.MathUtils.lerp(bgGroupRef.current.rotation.y, targetRy, smooth);
     }
   });
 
-  const handleUnifiedSelect = (index: number, enterFocusIfActive: boolean) => {
-    if (isDraggingRef.current) return;
+  const handleDirectSelect = (index: number, enterFocusIfActive: boolean) => {
     if (enterFocusIfActive && entries[index]) {
       onEnterFocus(entries[index]);
     } else {
@@ -425,25 +368,17 @@ const InnerStage: React.FC<InnerStageProps> = ({
     }
   };
 
-  const handleHoverIntent = (index: number) => {
-    if (isInteractingRef.current || isDraggingRef.current) return;
-    if (index !== activeIndex) {
-      targetScrollRef.current = index;
-      lastReportedIdx.current = index;
-      onActiveIndexChange(index);
-    }
-  };
-
   const cancelCamTweens = () => {
+    isTransitioningCamRef.current = false;
     camTween.current?.kill();
     tgtTween.current?.kill();
   };
 
-  const sceneMode: AlcoveSceneMode = focusedEntry
+  const sceneMode: LightingSceneMode = focusedEntry
     ? vcrPhase !== 'idle'
       ? 'vcr'
       : 'focus'
-    : viewMode;
+    : 'shelf';
 
   return (
     <>
@@ -460,14 +395,11 @@ const InnerStage: React.FC<InnerStageProps> = ({
             activeIndex={activeIndex}
             isHiddenAsHero={focusedEntry?.id === entry.id}
             focusedId={focusedId}
-            viewMode={viewMode}
             scrollRef={scrollRef}
             mouseRef={mouseRef}
-            isInteractingRef={isInteractingRef}
             wearLevel={wearLevel}
-            enableParallax={enableParallax}
-            onUnifiedSelect={handleUnifiedSelect}
-            onHoverIntent={handleHoverIntent}
+            parallaxIntensity={parallaxIntensity}
+            onDirectSelect={handleDirectSelect}
             onAnchorProject={handleAnchorProject}
           />
         ))}
@@ -519,30 +451,15 @@ export const ArchiveStage: React.FC<ArchiveStageProps> = (props) => {
   const targetScrollRef = useRef(props.activeIndex);
   const scrollRef = useRef(props.activeIndex);
   const mouseRef = useRef({ x: 0, y: 0 });
-  const isDraggingRef = useRef(false);
-  const isInteractingRef = useRef(false);
-  const dragStartRef = useRef({ x: 0, scroll: 0, moved: false });
   const wheelSnapTimer = useRef<number | null>(null);
-  const interactCooldownTimer = useRef<number | null>(null);
-
-  const lockInteractionBriefly = (ms = 260) => {
-    isInteractingRef.current = true;
-    if (interactCooldownTimer.current) window.clearTimeout(interactCooldownTimer.current);
-    interactCooldownTimer.current = window.setTimeout(() => {
-      isInteractingRef.current = false;
-    }, ms);
-  };
 
   useEffect(() => {
     const clamped = Math.max(0, Math.min(props.entries.length - 1, props.activeIndex));
-    if (!isDraggingRef.current && !isInteractingRef.current) {
-      targetScrollRef.current = clamped;
-    }
+    targetScrollRef.current = clamped;
   }, [props.activeIndex, props.entries.length]);
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     if (props.focusedId || props.entries.length === 0) return;
-    lockInteractionBriefly(340);
     const rawDelta = Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
     const step = THREE.MathUtils.clamp(rawDelta / 180, -1.25, 1.25);
     const maxIdx = Math.max(0, props.entries.length - 1);
@@ -556,53 +473,14 @@ export const ArchiveStage: React.FC<ArchiveStageProps> = (props) => {
     }, 150);
   };
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (props.focusedId || e.button !== 0) return;
-    dragStartRef.current = {
-      x: e.clientX,
-      scroll: targetScrollRef.current,
-      moved: false,
-    };
-    isDraggingRef.current = false;
-  };
-
+  // Mouse movement strictly drives smooth damped 3D perspective parallax (NO drag scrubbing / hover-panning!)
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const rect = containerRef.current?.getBoundingClientRect();
-    if (rect) {
-      mouseRef.current = {
-        x: ((e.clientX - rect.left) / rect.width) * 2 - 1,
-        y: ((e.clientY - rect.top) / rect.height) * 2 - 1,
-      };
-    }
-    if (!props.focusedId && e.buttons === 1 && props.entries.length > 0) {
-      const dx = e.clientX - dragStartRef.current.x;
-      if (Math.abs(dx) > 6) {
-        isDraggingRef.current = true;
-        dragStartRef.current.moved = true;
-        lockInteractionBriefly(320);
-        const maxIdx = Math.max(0, props.entries.length - 1);
-        targetScrollRef.current = THREE.MathUtils.clamp(
-          dragStartRef.current.scroll - dx / 150,
-          0,
-          maxIdx
-        );
-      }
-    }
-  };
-
-  const handlePointerUp = () => {
-    if (!props.focusedId && dragStartRef.current.moved && props.entries.length > 0) {
-      const maxIdx = Math.max(0, props.entries.length - 1);
-      const snapped = THREE.MathUtils.clamp(Math.round(targetScrollRef.current), 0, maxIdx);
-      targetScrollRef.current = snapped;
-      props.onActiveIndexChange(snapped);
-      window.setTimeout(() => {
-        isDraggingRef.current = false;
-      }, 60);
-    } else {
-      isDraggingRef.current = false;
-    }
-    dragStartRef.current.moved = false;
+    if (!rect) return;
+    mouseRef.current = {
+      x: ((e.clientX - rect.left) / rect.width) * 2 - 1,
+      y: ((e.clientY - rect.top) / rect.height) * 2 - 1,
+    };
   };
 
   return (
@@ -610,12 +488,9 @@ export const ArchiveStage: React.FC<ArchiveStageProps> = (props) => {
       ref={containerRef}
       className="relative h-full w-full touch-none bg-[#000000]"
       onWheel={handleWheel}
-      onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
       onPointerLeave={() => {
         mouseRef.current = { x: 0, y: 0 };
-        handlePointerUp();
       }}
       onContextMenu={(e) => {
         if (props.focusedId) {
@@ -644,8 +519,6 @@ export const ArchiveStage: React.FC<ArchiveStageProps> = (props) => {
           targetScrollRef={targetScrollRef}
           scrollRef={scrollRef}
           mouseRef={mouseRef}
-          isDraggingRef={isDraggingRef}
-          isInteractingRef={isInteractingRef}
         />
       </Canvas>
     </div>

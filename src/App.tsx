@@ -3,7 +3,6 @@ import { createInitialDatabase } from './data/sampleLibrary';
 import type {
   ArchiveDatabase,
   ArchiveSettings,
-  ShelfViewMode,
   TextZoomZone,
   VhsEntry,
 } from './types/vhs';
@@ -74,7 +73,7 @@ const ArchiveApp: React.FC = () => {
       const mergedSettings: ArchiveSettings = {
         ...createInitialDatabase().settings,
         ...loaded.settings,
-        shelfViewMode: loaded.settings.shelfViewMode || 'wave',
+        shelfViewMode: 'shelf',
       };
       setDb({ ...loaded, settings: mergedSettings });
       const heroIdx = loaded.entries.findIndex((e) => e.id === 'vhs-throne-of-blood-1957');
@@ -90,14 +89,26 @@ const ArchiveApp: React.FC = () => {
     await saveDatabase(next);
   }, []);
 
-  const viewMode: ShelfViewMode = db.settings.shelfViewMode || 'wave';
+  const [parallaxIntensity, setParallaxIntensity] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem('vhs_archive_parallax_intensity');
+      if (saved === null) return 0.38;
+      const parsed = Number(saved);
+      return Number.isFinite(parsed) ? Math.max(0, Math.min(1, parsed)) : 0.38;
+    } catch {
+      return 0.38;
+    }
+  });
 
-  const handleChangeViewMode = (mode: ShelfViewMode) => {
-    void persistDb({
-      ...db,
-      settings: { ...db.settings, shelfViewMode: mode },
-    });
-  };
+  const handleChangeParallaxIntensity = useCallback((val: number) => {
+    const clamped = Math.max(0, Math.min(1, val));
+    setParallaxIntensity(clamped);
+    try {
+      localStorage.setItem('vhs_archive_parallax_intensity', String(clamped));
+    } catch {
+      // Ignore storage restrictions
+    }
+  }, []);
 
   const filteredEntries = useMemo(() => {
     if (activeCategory === 'ALL') return db.entries;
@@ -365,9 +376,8 @@ const ArchiveApp: React.FC = () => {
           <ArchiveStage
             entries={filteredEntries}
             activeIndex={clampedIndex}
-            viewMode={viewMode}
             wearLevel={db.settings.wearLevel}
-            enableParallax={db.settings.enableParallax}
+            parallaxIntensity={parallaxIntensity}
             focusedId={focusedId}
             focusStep={focusStep}
             zoomZone={zoomZone}
@@ -402,8 +412,8 @@ const ArchiveApp: React.FC = () => {
           <>
             <Header
               settings={db.settings}
-              viewMode={viewMode}
-              onChangeViewMode={handleChangeViewMode}
+              parallaxIntensity={parallaxIntensity}
+              onChangeParallaxIntensity={handleChangeParallaxIntensity}
               onOpenSettings={() => setSettingsOpen(true)}
               onOpenLibrary={() => setLibraryOpen(true)}
               onOpenAdd={() => {
@@ -426,10 +436,6 @@ const ArchiveApp: React.FC = () => {
               activeCategory={activeCategory}
               onSelectCategory={handleSelectCategory}
               onSelectIndex={setActiveIndex}
-              onPrev={() => setActiveIndex((i) => Math.max(0, i - 1))}
-              onNext={() =>
-                setActiveIndex((i) => Math.min(Math.max(0, filteredEntries.length - 1), i + 1))
-              }
               onInspect={() => {
                 if (activeEntry) enterFocus(activeEntry);
               }}
