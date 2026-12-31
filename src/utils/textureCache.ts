@@ -310,7 +310,13 @@ function scheduleQueueFlush(): void {
 }
 
 function enqueueJob(key: string, priority: number, run: () => Promise<void>): void {
-  if (pendingKeys.has(key)) return;
+  if (pendingKeys.has(key)) {
+    const existing = loadQueue.find((item) => item.key === key);
+    if (existing && priority > existing.priority) {
+      existing.priority = priority;
+    }
+    return;
+  }
   pendingKeys.add(key);
   loadQueue.push({ key, priority, run });
   scheduleQueueFlush();
@@ -363,7 +369,8 @@ export function getVhsSlotTexture(
   slot: TextureSlot,
   wear = 0.72,
   tier: TextureTier = 'full',
-  shouldLoad = true
+  shouldLoad = true,
+  priorityBoost = 0
 ): THREE.Texture {
   const customUrl = entry.textures[slot];
   const cacheKey = buildSlotCacheKey(entry, slot, wear);
@@ -389,7 +396,8 @@ export function getVhsSlotTexture(
   if (needsUpgrade) {
     const jobKey = `${cacheKey}:${tier}`;
     const priority =
-      tier === 'full' ? 10 : slot === 'spine' ? 6 : slot === 'frontCover' ? 5 : 2;
+      (tier === 'full' ? 20 : slot === 'spine' ? 8 : slot === 'frontCover' ? 6 : 2) +
+      priorityBoost;
 
     enqueueJob(jobKey, priority, async () => {
       try {
@@ -427,7 +435,8 @@ export function useVhsSlotTexture(
   slot: TextureSlot,
   wear = 0.72,
   tier: TextureTier = 'full',
-  shouldLoad = true
+  shouldLoad = true,
+  priorityBoost = 0
 ): THREE.Texture {
   const cacheKey = useMemo(
     () => buildSlotCacheKey(entry, slot, wear),
@@ -435,16 +444,16 @@ export function useVhsSlotTexture(
   );
 
   const [tex, setTex] = useState<THREE.Texture>(() =>
-    getVhsSlotTexture(entry, slot, wear, tier, shouldLoad)
+    getVhsSlotTexture(entry, slot, wear, tier, shouldLoad, priorityBoost)
   );
 
   useEffect(() => {
-    const current = getVhsSlotTexture(entry, slot, wear, tier, shouldLoad);
+    const current = getVhsSlotTexture(entry, slot, wear, tier, shouldLoad, priorityBoost);
     setTex((prev) => (prev === current ? prev : current));
     return subscribeTexture(cacheKey, (nextTex) => {
       setTex(nextTex);
     });
-  }, [cacheKey, tier, shouldLoad, entry, slot, wear]);
+  }, [cacheKey, tier, shouldLoad, priorityBoost, entry, slot, wear]);
 
   return tex;
 }
@@ -524,5 +533,22 @@ export function invalidateEntryTextures(entryId: string): void {
       item.texture.dispose();
       textureCache.delete(key);
     }
+  }
+}
+
+/**
+ * Dispose unused full-resolution textures (backCover, flap, cassette labels, unmounted full front)
+ * after exiting Focus Mode so VRAM stays bounded without touching active shelf RowItems.
+ */
+export function releaseFocusEntryTextures(entryId: string): void {
+  const prefixA = `custom:${entryId}:`;
+  const prefixB = `proc:${entryId}:`;
+  const prefixC = `flap:${entryId}:`;
+  for (const [key, item] of textureCache.entries()) {
+    if (!key.startsWith(prefixA) && !key.startsWith(prefixB) && !key.startsWith(prefixC)) continue;
+    if (item.tierLoaded !== 'full') continue;
+    if (listeners.has(key)) continue;
+    item.texture.dispose();
+    textureCache.delete(key);
   }
 }

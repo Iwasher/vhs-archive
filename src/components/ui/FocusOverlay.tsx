@@ -7,6 +7,7 @@ import {
   ExternalLink,
   FolderOpen,
   Link2,
+  Pause,
   Pencil,
   Play,
   RefreshCw,
@@ -161,14 +162,34 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
 }) => {
   const [trailerActive, setTrailerActive] = useState(false);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
-  const [videoMuted, setVideoMuted] = useState(false);
+  const [videoMuted, setVideoMuted] = useState<boolean>(soundMuted);
   const [videoReady, setVideoReady] = useState(false);
   const [videoAspect, setVideoAspect] = useState<number | null>(null);
+  const [isVideoPaused, setIsVideoPaused] = useState(false);
+  const [pauseFadeIcon, setPauseFadeIcon] = useState<'play' | 'pause' | null>(null);
   const [kenBurnsIdx, setKenBurnsIdx] = useState(0);
   const [logoFailed, setLogoFailed] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const episodeRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const autoScrolledEntryRef = useRef<string | null>(null);
+  const fallbackMutedOnceRef = useRef(false);
+  const pausedByUserRef = useRef(false);
+  const userToggledMuteRef = useRef(false);
+  const pauseFadeTimerRef = useRef<number | null>(null);
+  const volumeRampRafRef = useRef<number | null>(null);
+  const videoMutedRef = useRef<boolean>(soundMuted);
+  videoMutedRef.current = videoMuted;
+
+  useEffect(() => {
+    if (!userToggledMuteRef.current) {
+      setVideoMuted(soundMuted);
+    }
+  }, [soundMuted]);
+
+  useEffect(() => {
+    userToggledMuteRef.current = false;
+    setVideoMuted(soundMuted);
+  }, [entry.id, soundMuted]);
 
   const isElectron = isElectronEnv();
   const hasRemoteTrailer = Boolean(entry.trailerUrl && /^https?:\/\//i.test(entry.trailerUrl.trim()));
@@ -288,14 +309,18 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
 
   // Reset video state when switching entries or media URLs
   useEffect(() => {
+    pausedByUserRef.current = false;
+    fallbackMutedOnceRef.current = false;
     setVideoReady(false);
     setVideoAspect(null);
+    setIsVideoPaused(false);
+    setPauseFadeIcon(null);
     setKenBurnsIdx(0);
   }, [entry.id, nativeVideoUrl]);
 
-  // Immediately pause, clear src, and release decoder memory when exiting Focus Mode or unmounting video
+  // Imperatively configure video.src, load(), muted sync, autoplay retry, and immediate memory release on exit
   useEffect(() => {
-    return () => {
+    if (!showRightColumn || !nativeVideoUrl) {
       const v = videoRef.current;
       if (v) {
         try {
@@ -306,8 +331,113 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
           // Ignore cleanup errors
         }
       }
+      return;
+    }
+
+    const v = videoRef.current;
+    if (!v) return;
+
+    let cancelled = false;
+
+    const tryPlay = () => {
+      if (cancelled || pausedByUserRef.current) return;
+      if (!v.paused && v.readyState >= 2) return;
+      v.muted = fallbackMutedOnceRef.current ? true : videoMutedRef.current;
+      const playPromise = v.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {
+          if (cancelled || pausedByUserRef.current) return;
+          if (!fallbackMutedOnceRef.current && !v.muted) {
+            fallbackMutedOnceRef.current = true;
+            v.muted = true;
+            void v.play().catch(() => {
+              // Ignore secondary play block
+            });
+          }
+        });
+      }
+    };
+
+    const handleLoadedData = () => tryPlay();
+    const handleCanPlay = () => tryPlay();
+
+    v.pause();
+    v.src = nativeVideoUrl;
+    v.load();
+    v.muted = videoMutedRef.current;
+    v.volume = 0;
+
+    v.addEventListener('loadeddata', handleLoadedData);
+    v.addEventListener('canplay', handleCanPlay);
+    if (v.readyState >= 2) {
+      tryPlay();
+    }
+
+    return () => {
+      cancelled = true;
+      v.removeEventListener('loadeddata', handleLoadedData);
+      v.removeEventListener('canplay', handleCanPlay);
+      if (volumeRampRafRef.current !== null) {
+        cancelAnimationFrame(volumeRampRafRef.current);
+        volumeRampRafRef.current = null;
+      }
+      if (pauseFadeTimerRef.current !== null) {
+        window.clearTimeout(pauseFadeTimerRef.current);
+        pauseFadeTimerRef.current = null;
+      }
+      try {
+        v.pause();
+        v.removeAttribute('src');
+        v.load();
+      } catch {
+        // Ignore cleanup errors
+      }
     };
   }, [nativeVideoUrl, showRightColumn, entry.id]);
+
+  // Keep <video>.muted synced live with mute button / app mute state
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    v.muted = videoMuted;
+    if (!videoMuted && v.volume < 0.05) {
+      v.volume = 1;
+    }
+  }, [videoMuted]);
+
+  const triggerPauseFade = (kind: 'play' | 'pause') => {
+    if (pauseFadeTimerRef.current !== null) {
+      window.clearTimeout(pauseFadeTimerRef.current);
+    }
+    setPauseFadeIcon(kind);
+    pauseFadeTimerRef.current = window.setTimeout(() => {
+      setPauseFadeIcon(null);
+      pauseFadeTimerRef.current = null;
+    }, 650);
+  };
+
+  const toggleVideoPlayPause = (e?: React.MouseEvent) => {
+    if (e) {
+      e.stopPropagation();
+    }
+    const v = videoRef.current;
+    if (!v) return;
+    if (v.paused) {
+      pausedByUserRef.current = false;
+      v.muted = videoMutedRef.current;
+      v.volume = 1;
+      void v.play().catch(() => {
+        // Ignore play block
+      });
+      setIsVideoPaused(false);
+      triggerPauseFade('play');
+    } else {
+      pausedByUserRef.current = true;
+      v.pause();
+      setIsVideoPaused(true);
+      triggerPauseFade('pause');
+    }
+  };
 
   const isVerticalPlayer =
     (videoAspect !== null && videoAspect < 0.85) ||
@@ -364,26 +494,66 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
         </div>
       )}
 
-      {/* Native local <video> (instant Range seeking & looping via vhs-media://) */}
+      {/* Native local <video> (instant Range seeking, click-to-pause/resume & volume fade) */}
       {nativeVideoUrl && (
         <video
           ref={videoRef}
           key={nativeVideoUrl}
-          src={nativeVideoUrl}
-          autoPlay
           loop
           playsInline
           preload="auto"
-          muted={videoMuted}
+          onClick={toggleVideoPlayPause}
+          onPointerDown={stopBubble}
+          onMouseDown={stopBubble}
           onLoadedMetadata={(e) => {
             const v = e.currentTarget;
             if (v.videoWidth > 0 && v.videoHeight > 0) {
               setVideoAspect(v.videoWidth / v.videoHeight);
             }
           }}
-          onCanPlay={() => setVideoReady(true)}
+          onPlay={() => setIsVideoPaused(false)}
+          onPause={() => setIsVideoPaused(true)}
+          onPlaying={(e) => {
+            const v = e.currentTarget;
+            setVideoReady(true);
+            setIsVideoPaused(false);
+            if (fallbackMutedOnceRef.current && !videoMutedRef.current) {
+              fallbackMutedOnceRef.current = false;
+              v.muted = false;
+              if (v.paused) {
+                v.muted = true;
+                userToggledMuteRef.current = true;
+                setVideoMuted(true);
+                void v.play().catch(() => {});
+                return;
+              }
+            } else {
+              v.muted = videoMutedRef.current;
+            }
+            if (!v.muted) {
+              if (volumeRampRafRef.current !== null) {
+                cancelAnimationFrame(volumeRampRafRef.current);
+              }
+              v.volume = 0;
+              const start = performance.now();
+              const ramp = (now: number) => {
+                const progress = Math.min(1, (now - start) / 260);
+                if (videoRef.current && !videoRef.current.muted) {
+                  videoRef.current.volume = progress;
+                }
+                if (progress < 1 && videoRef.current && !videoRef.current.muted) {
+                  volumeRampRafRef.current = requestAnimationFrame(ramp);
+                } else {
+                  volumeRampRafRef.current = null;
+                }
+              };
+              volumeRampRafRef.current = requestAnimationFrame(ramp);
+            } else {
+              v.volume = 1;
+            }
+          }}
           className={[
-            'h-full w-full bg-transparent object-cover transition-opacity duration-700',
+            'h-full w-full cursor-pointer bg-transparent object-cover transition-opacity duration-700',
             videoReady ? 'opacity-100' : 'opacity-0',
           ].join(' ')}
         />
@@ -401,6 +571,20 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
         />
       )}
 
+      {/* Minimal centered Play/Pause fade cue (non-blocking, zero persistent border) */}
+      {pauseFadeIcon && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute left-1/2 top-1/2 z-10 flex h-11 w-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/50 text-white/90 backdrop-blur-sm transition-opacity duration-200"
+        >
+          {pauseFadeIcon === 'pause' ? (
+            <Pause className="h-4 w-4 fill-current" />
+          ) : (
+            <Play className="ml-0.5 h-4 w-4 fill-current" />
+          )}
+        </div>
+      )}
+
       {/* Soft radial OLED black vignette dissolving all edges seamlessly into #000000 */}
       <div
         aria-hidden="true"
@@ -411,30 +595,60 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
         }}
       />
 
-      {/* Hover-only Mute/Unmute & Re-fetch Trailer controls (positioned inside 15%–85% opaque mask band) */}
-      <div className="pointer-events-auto absolute bottom-8 right-8 z-10 flex items-center gap-1.5 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+      {/* Hover-only Play/Pause, Mute/Unmute & Re-fetch Trailer controls inside 15%-85% unmasked corner */}
+      <div
+        onPointerDown={stopBubble}
+        onMouseDown={stopBubble}
+        onClick={stopBubble}
+        className={[
+          'pointer-events-auto absolute bottom-[16%] right-[16%] z-20 flex items-center gap-1.5 transition-opacity duration-200',
+          isVideoPaused ? 'opacity-90' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100',
+        ].join(' ')}
+      >
         {nativeVideoUrl && (
-          <button
-            id="btn-video-mute"
-            type="button"
-            onClick={() => setVideoMuted((m) => !m)}
-            title={videoMuted ? 'Unmute trailer' : 'Mute trailer'}
-            className="flex h-7 w-7 items-center justify-center border border-white/25 bg-black/75 text-white/85 backdrop-blur-sm transition-colors hover:border-[#f5a64a] hover:text-white"
-          >
-            {videoMuted ? (
-              <VolumeX className="h-3.5 w-3.5" />
-            ) : (
-              <Volume2 className="h-3.5 w-3.5" />
-            )}
-          </button>
+          <>
+            <button
+              id="btn-video-playpause"
+              type="button"
+              onClick={toggleVideoPlayPause}
+              title={isVideoPaused ? 'Resume trailer' : 'Pause trailer'}
+              className="flex h-7 w-7 cursor-pointer items-center justify-center border border-white/25 bg-black/80 text-white/90 backdrop-blur-sm transition-colors hover:border-[#f5a64a] hover:text-white focus:outline-none focus-visible:ring-1 focus-visible:ring-[#f5a64a]"
+            >
+              {isVideoPaused ? (
+                <Play className="ml-0.5 h-3 w-3 fill-current" />
+              ) : (
+                <Pause className="h-3 w-3 fill-current" />
+              )}
+            </button>
+            <button
+              id="btn-video-mute"
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                userToggledMuteRef.current = true;
+                setVideoMuted((m) => !m);
+              }}
+              title={videoMuted ? 'Unmute trailer' : 'Mute trailer'}
+              className="flex h-7 w-7 cursor-pointer items-center justify-center border border-white/25 bg-black/80 text-white/90 backdrop-blur-sm transition-colors hover:border-[#f5a64a] hover:text-white focus:outline-none focus-visible:ring-1 focus-visible:ring-[#f5a64a]"
+            >
+              {videoMuted ? (
+                <VolumeX className="h-3.5 w-3.5" />
+              ) : (
+                <Volume2 className="h-3.5 w-3.5" />
+              )}
+            </button>
+          </>
         )}
         {hasRemoteTrailer && isElectron && (
           <button
             id="btn-video-refetch"
             type="button"
-            onClick={() => onRefetchTrailer(entry.id, entry.trailerUrl!.trim())}
+            onClick={(e) => {
+              e.stopPropagation();
+              onRefetchTrailer(entry.id, entry.trailerUrl!.trim());
+            }}
             title="Re-fetch trailer via yt-dlp"
-            className="flex h-7 w-7 items-center justify-center border border-white/25 bg-black/75 text-white/85 backdrop-blur-sm transition-colors hover:border-[#f5a64a] hover:text-[#f5a64a]"
+            className="flex h-7 w-7 cursor-pointer items-center justify-center border border-white/25 bg-black/80 text-white/90 backdrop-blur-sm transition-colors hover:border-[#f5a64a] hover:text-[#f5a64a] focus:outline-none focus-visible:ring-1 focus-visible:ring-[#f5a64a]"
           >
             <RefreshCw
               className={[
@@ -810,15 +1024,18 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
               </div>
 
               {/* Compact Bottom Logo Decal with >=16px clearance */}
-              <div className="pointer-events-auto flex shrink-0 flex-col items-end pb-4 text-right">
+              <div className="pointer-events-auto relative z-40 flex shrink-0 flex-col items-end pb-4 text-right">
                 <button
                   id="btn-focus-logo-decal"
                   type="button"
-                  onClick={() => {
+                  onPointerDown={stopBubble}
+                  onMouseDown={stopBubble}
+                  onClick={(e) => {
+                    e.stopPropagation();
                     setTrailerActive(false);
                     onToggleInfo();
                   }}
-                  className="group flex flex-col items-end focus:outline-none"
+                  className="group flex cursor-pointer select-none flex-col items-end border-0 bg-transparent p-1.5 outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-white/35"
                   title="Click logo for summary, album & trailer"
                 >
                   {showDecalImage ? (
@@ -883,15 +1100,18 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
                 )}
 
                 {/* Prominent Logo Decal Centered Directly Underneath Video */}
-                <div className="pointer-events-auto mt-3.5 flex flex-col items-center text-center">
+                <div className="pointer-events-auto relative z-40 mt-3.5 flex flex-col items-center text-center">
                   <button
                     id="btn-focus-logo-decal"
                     type="button"
-                    onClick={() => {
+                    onPointerDown={stopBubble}
+                    onMouseDown={stopBubble}
+                    onClick={(e) => {
+                      e.stopPropagation();
                       setTrailerActive(false);
                       onToggleInfo();
                     }}
-                    className="group flex flex-col items-center focus:outline-none"
+                    className="group flex cursor-pointer select-none flex-col items-center border-0 bg-transparent p-1.5 outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-white/35"
                     title="Click logo for summary, album & trailer"
                   >
                     {showDecalImage ? (
@@ -997,15 +1217,18 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
 
       {/* Corner Clickable Logo Decal shown only when VCR is active (right column hidden) */}
       {!zoomZone && !showRightColumn && !infoOpen && (
-        <div className="pointer-events-auto fixed bottom-6 right-6 z-[35] flex max-w-[260px] flex-col items-end text-right sm:right-8">
+        <div className="pointer-events-auto fixed bottom-6 right-6 z-40 flex max-w-[260px] flex-col items-end text-right sm:right-8">
           <button
             id="btn-focus-logo-decal"
             type="button"
-            onClick={() => {
+            onPointerDown={stopBubble}
+            onMouseDown={stopBubble}
+            onClick={(e) => {
+              e.stopPropagation();
               setTrailerActive(false);
               onToggleInfo();
             }}
-            className="group flex flex-col items-end focus:outline-none"
+            className="group flex cursor-pointer select-none flex-col items-end border-0 bg-transparent p-1.5 outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-white/35"
             title="Click logo for summary, album & trailer"
           >
             {showDecalImage ? (
@@ -1039,11 +1262,16 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
       {/* ======================== LOGO-TRIGGERED SUMMARY, ALBUM & TRAILER OVERLAY ======================== */}
       <aside
         id="focus-details-overlay"
+        data-scroll-isolated="true"
+        aria-hidden={!infoOpen}
+        onWheel={stopBubble}
+        onPointerDown={stopBubble}
+        onMouseDown={stopBubble}
         className={[
-          'pointer-events-auto fixed bottom-6 right-6 top-6 z-40 flex w-[430px] max-w-[calc(100vw-3rem)] flex-col border border-white/18 bg-[#050505]/96 backdrop-blur-md transition-all duration-300 sm:right-8',
+          'fixed bottom-6 right-6 top-6 z-40 flex w-[430px] max-w-[calc(100vw-3rem)] flex-col border border-white/18 bg-[#050505]/96 backdrop-blur-md transition-all duration-300 sm:right-8',
           infoOpen
-            ? 'translate-x-0 opacity-100'
-            : 'pointer-events-none translate-x-6 opacity-0',
+            ? 'pointer-events-auto visible translate-x-0 opacity-100'
+            : 'pointer-events-none invisible translate-x-6 opacity-0',
         ].join(' ')}
       >
         <div className="flex items-start justify-between border-b border-white/12 px-6 py-5">

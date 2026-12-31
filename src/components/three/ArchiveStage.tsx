@@ -19,6 +19,8 @@ export interface ArchiveStageProps {
   wearLevel: number;
   /** Wheel scroll velocity multiplier (0.25x to 3.0x, default 1.0x) */
   scrollSpeed?: number;
+  /** Disable left/right mouse-edge auto-scroll when overlays/modals or Focus Mode are active */
+  edgeScrollDisabled?: boolean;
   /** null = Browse Shelf mode, string = Focus Mode on that entry ID */
   focusedId: string | null;
   /** 0 = closed, 1 = top flap/lid open + peek, 2 = box exited completely & bare horizontal tape centered */
@@ -143,6 +145,8 @@ const RowItem: React.FC<RowItemProps> = ({
   if (isHiddenAsHero) return null;
 
   const shouldDim = Boolean(focusedId) || !isActive;
+  const distFromActive = Math.abs(index - activeIndex);
+  const loadPriority = isActive ? 12 : Math.max(0, 6 - distFromActive);
 
   return (
     <group
@@ -169,6 +173,7 @@ const RowItem: React.FC<RowItemProps> = ({
         useGsap={true}
         textureTier={hovered ? 'full' : 'shelf'}
         loadDetails={hovered}
+        loadPriority={loadPriority}
         onSelect={() => {
           if (focusedId) return;
           onDirectSelect(index, isActive);
@@ -186,12 +191,16 @@ const RowItem: React.FC<RowItemProps> = ({
 interface InnerStageProps extends ArchiveStageProps {
   targetScrollRef: React.MutableRefObject<number>;
   scrollRef: React.MutableRefObject<number>;
+  edgeDirRef: React.MutableRefObject<-1 | 0 | 1>;
+  edgeDepthRef: React.MutableRefObject<number>;
 }
 
 const InnerStage: React.FC<InnerStageProps> = ({
   entries,
   activeIndex,
   wearLevel,
+  scrollSpeed,
+  edgeScrollDisabled,
   focusedId,
   focusStep,
   zoomZone,
@@ -205,6 +214,8 @@ const InnerStage: React.FC<InnerStageProps> = ({
   onEjectVcr,
   targetScrollRef,
   scrollRef,
+  edgeDirRef,
+  edgeDepthRef,
 }) => {
   const { camera, gl, size } = useThree();
   const controlsRef = useRef<OrbitControlsImpl>(null);
@@ -214,6 +225,7 @@ const InnerStage: React.FC<InnerStageProps> = ({
   const camTween = useRef<gsap.core.Tween | null>(null);
   const tgtTween = useRef<gsap.core.Tween | null>(null);
   const viewOffsetXRef = useRef(0);
+  const wasEdgeScrollingRef = useRef(false);
 
   const focusedEntry = focusedId ? entries.find((e) => e.id === focusedId) || null : null;
 
@@ -355,9 +367,35 @@ const InnerStage: React.FC<InnerStageProps> = ({
       }
     }
 
-    if (focusedEntry) return;
+    if (focusedEntry) {
+      wasEdgeScrollingRef.current = false;
+      return;
+    }
 
     const maxIdx = Math.max(0, entries.length - 1);
+
+    if (edgeDirRef.current !== 0 && !edgeScrollDisabled && entries.length > 1) {
+      const speedMult = THREE.MathUtils.clamp(scrollSpeed ?? 1.0, 0.25, 3.0);
+      const d = THREE.MathUtils.clamp(edgeDepthRef.current, 0, 1);
+      // Gentle near 15% edge threshold, smoothly faster toward screen boundaries
+      const itemsPerSec = (0.45 + 3.1 * (d * d)) * speedMult;
+      targetScrollRef.current = THREE.MathUtils.clamp(
+        targetScrollRef.current + edgeDirRef.current * itemsPerSec * delta,
+        0,
+        maxIdx
+      );
+      wasEdgeScrollingRef.current = true;
+    } else if (wasEdgeScrollingRef.current) {
+      wasEdgeScrollingRef.current = false;
+      const snapped = THREE.MathUtils.clamp(Math.round(targetScrollRef.current), 0, maxIdx);
+      targetScrollRef.current = snapped;
+      if (snapped !== lastReportedIdx.current && entries.length > 0) {
+        lastReportedIdx.current = snapped;
+        playShelfTick();
+        onActiveIndexChange(snapped);
+      }
+    }
+
     targetScrollRef.current = THREE.MathUtils.clamp(targetScrollRef.current, -0.15, maxIdx + 0.15);
 
     scrollRef.current = THREE.MathUtils.lerp(
@@ -473,14 +511,104 @@ export const ArchiveStage: React.FC<ArchiveStageProps> = (props) => {
   const targetScrollRef = useRef(props.activeIndex);
   const scrollRef = useRef(props.activeIndex);
   const wheelSnapTimer = useRef<number | null>(null);
+  const edgeDirRef = useRef<-1 | 0 | 1>(0);
+  const edgeDepthRef = useRef(0);
+  const isDraggingRef = useRef(false);
+  const [hoveredEdge, setHoveredEdge] = useState<'left' | 'right' | null>(null);
+  const [docHidden, setDocHidden] = useState(
+    () => typeof document !== 'undefined' && document.visibilityState === 'hidden'
+  );
+
+  const maxDpr =
+    typeof window !== 'undefined' && window.screen?.width >= 3000 ? 2 : 1.5;
 
   useEffect(() => {
     const clamped = Math.max(0, Math.min(props.entries.length - 1, props.activeIndex));
     targetScrollRef.current = clamped;
   }, [props.activeIndex, props.entries.length]);
 
+  useEffect(() => {
+    if (props.focusedId || props.edgeScrollDisabled || props.entries.length <= 1) {
+      edgeDirRef.current = 0;
+      edgeDepthRef.current = 0;
+      setHoveredEdge((prev) => (prev === null ? prev : null));
+    }
+  }, [props.focusedId, props.edgeScrollDisabled, props.entries.length]);
+
+  useEffect(() => {
+    const resetEdge = () => {
+      edgeDirRef.current = 0;
+      edgeDepthRef.current = 0;
+      isDraggingRef.current = false;
+      setHoveredEdge((prev) => (prev === null ? prev : null));
+    };
+    const handleVis = () => {
+      const hidden = document.visibilityState === 'hidden';
+      setDocHidden(hidden);
+      if (hidden) resetEdge();
+    };
+    const handlePointerUp = () => {
+      isDraggingRef.current = false;
+    };
+    document.addEventListener('visibilitychange', handleVis);
+    window.addEventListener('blur', resetEdge);
+    window.addEventListener('pointerup', handlePointerUp);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVis);
+      window.removeEventListener('blur', resetEdge);
+      window.removeEventListener('pointerup', handlePointerUp);
+    };
+  }, []);
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (
+      props.focusedId ||
+      props.edgeScrollDisabled ||
+      props.entries.length <= 1 ||
+      isDraggingRef.current ||
+      e.buttons !== 0
+    ) {
+      if (edgeDirRef.current !== 0) {
+        edgeDirRef.current = 0;
+        edgeDepthRef.current = 0;
+        setHoveredEdge((prev) => (prev === null ? prev : null));
+      }
+      return;
+    }
+
+    if (
+      e.target instanceof Element &&
+      e.target.closest('button, a, input, select, textarea, [data-scroll-isolated]')
+    ) {
+      if (edgeDirRef.current !== 0) {
+        edgeDirRef.current = 0;
+        edgeDepthRef.current = 0;
+        setHoveredEdge((prev) => (prev === null ? prev : null));
+      }
+      return;
+    }
+
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return;
+    const relX = (e.clientX - rect.left) / rect.width;
+
+    if (relX >= 0 && relX < 0.15) {
+      edgeDirRef.current = -1;
+      edgeDepthRef.current = THREE.MathUtils.clamp((0.15 - relX) / 0.15, 0, 1);
+      setHoveredEdge((prev) => (prev === 'left' ? prev : 'left'));
+    } else if (relX > 0.85 && relX <= 1) {
+      edgeDirRef.current = 1;
+      edgeDepthRef.current = THREE.MathUtils.clamp((relX - 0.85) / 0.15, 0, 1);
+      setHoveredEdge((prev) => (prev === 'right' ? prev : 'right'));
+    } else if (edgeDirRef.current !== 0) {
+      edgeDirRef.current = 0;
+      edgeDepthRef.current = 0;
+      setHoveredEdge((prev) => (prev === null ? prev : null));
+    }
+  };
+
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (props.focusedId || props.entries.length === 0) return;
+    if (props.focusedId || props.edgeScrollDisabled || props.entries.length === 0) return;
     if (e.target instanceof Element && e.target.closest('[data-scroll-isolated]')) return;
     const speed = THREE.MathUtils.clamp(props.scrollSpeed ?? 1.0, 0.25, 3.0);
     const rawDelta = Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
@@ -501,6 +629,21 @@ export const ArchiveStage: React.FC<ArchiveStageProps> = (props) => {
       ref={containerRef}
       className="relative h-full w-full touch-none bg-[#000000]"
       onWheel={handleWheel}
+      onPointerMove={handlePointerMove}
+      onPointerDown={(e) => {
+        if (e.button === 0) {
+          isDraggingRef.current = true;
+          edgeDirRef.current = 0;
+          edgeDepthRef.current = 0;
+          setHoveredEdge(null);
+        }
+      }}
+      onPointerLeave={() => {
+        isDraggingRef.current = false;
+        edgeDirRef.current = 0;
+        edgeDepthRef.current = 0;
+        setHoveredEdge(null);
+      }}
       onContextMenu={(e) => {
         if (props.focusedId) {
           e.preventDefault();
@@ -508,9 +651,32 @@ export const ArchiveStage: React.FC<ArchiveStageProps> = (props) => {
         }
       }}
     >
+      {/* Ultra-subtle non-blocking feathered glow only while actively hovering outer 15% edge zones */}
+      {!props.focusedId && !props.edgeScrollDisabled && hoveredEdge === 'left' && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 left-0 z-10 w-[10vw] transition-opacity duration-300"
+          style={{
+            background:
+              'linear-gradient(to right, rgba(245, 166, 74, 0.085), rgba(245, 166, 74, 0.015) 55%, transparent 100%)',
+          }}
+        />
+      )}
+      {!props.focusedId && !props.edgeScrollDisabled && hoveredEdge === 'right' && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 z-10 w-[10vw] transition-opacity duration-300"
+          style={{
+            background:
+              'linear-gradient(to left, rgba(245, 166, 74, 0.085), rgba(245, 166, 74, 0.015) 55%, transparent 100%)',
+          }}
+        />
+      )}
+
       <Canvas
         shadows="soft"
-        dpr={[1, 2]}
+        frameloop={docHidden ? 'never' : 'always'}
+        dpr={[1, maxDpr]}
         camera={{ position: DEFAULT_BROWSE_CAM, fov: 36, near: 0.08, far: 45 }}
         gl={{
           antialias: true,
@@ -527,6 +693,8 @@ export const ArchiveStage: React.FC<ArchiveStageProps> = (props) => {
           {...props}
           targetScrollRef={targetScrollRef}
           scrollRef={scrollRef}
+          edgeDirRef={edgeDirRef}
+          edgeDepthRef={edgeDepthRef}
         />
       </Canvas>
     </div>

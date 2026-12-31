@@ -39,7 +39,7 @@ import {
   primeSoundEngine,
   toggleSoundMuted,
 } from './utils/soundFx';
-import { invalidateEntryTextures } from './utils/textureCache';
+import { invalidateEntryTextures, releaseFocusEntryTextures } from './utils/textureCache';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Header } from './components/ui/Header';
 import { WaveCallout } from './components/ui/WaveCallout';
@@ -111,25 +111,53 @@ const ArchiveApp: React.FC = () => {
     await saveDatabase(sortedNext);
   }, []);
 
-  // Lazily prime Web Audio API on first user gesture
+  // Keep Web Audio unlocked/resumed across pointer, keyboard, and window refocus interactions
   useEffect(() => {
     const unlock = () => {
       primeSoundEngine();
-      window.removeEventListener('pointerdown', unlock);
-      window.removeEventListener('keydown', unlock);
     };
-    window.addEventListener('pointerdown', unlock, { passive: true });
-    window.addEventListener('keydown', unlock);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        primeSoundEngine();
+      }
+    };
+    window.addEventListener('pointerdown', unlock, { capture: true, passive: true });
+    window.addEventListener('mousedown', unlock, { capture: true, passive: true });
+    window.addEventListener('keydown', unlock, { capture: true, passive: true });
+    document.addEventListener('visibilitychange', handleVisibility);
     return () => {
-      window.removeEventListener('pointerdown', unlock);
-      window.removeEventListener('keydown', unlock);
+      window.removeEventListener('pointerdown', unlock, { capture: true });
+      window.removeEventListener('mousedown', unlock, { capture: true });
+      window.removeEventListener('keydown', unlock, { capture: true });
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, []);
 
-  // Subscribe to Electron yt-dlp trailer cache progress & completion events
+  // Subscribe to Electron yt-dlp trailer cache progress & completion events (defer initial state check after first frame)
   useEffect(() => {
     if (!isElectronEnv()) return;
-    void getTrailerCacheState().then(setTrailerCacheState);
+    let cancelled = false;
+    let idleTimer: number | null = null;
+    const w = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    let idleId: number | null = null;
+
+    const kickInitialSync = () => {
+      if (cancelled) return;
+      void getTrailerCacheState().then((state) => {
+        if (!cancelled) setTrailerCacheState(state);
+      });
+    };
+
+    if (typeof w.requestIdleCallback === 'function') {
+      idleTimer = window.setTimeout(() => {
+        idleId = w.requestIdleCallback!(kickInitialSync, { timeout: 1500 });
+      }, 1200);
+    } else {
+      idleTimer = window.setTimeout(kickInitialSync, 1400);
+    }
 
     const offProgress = onTrailerProgress((state) => {
       setTrailerCacheState(state);
@@ -152,6 +180,11 @@ const ArchiveApp: React.FC = () => {
     });
 
     return () => {
+      cancelled = true;
+      if (idleTimer !== null) window.clearTimeout(idleTimer);
+      if (idleId !== null && typeof w.cancelIdleCallback === 'function') {
+        w.cancelIdleCallback(idleId);
+      }
       offProgress();
       offCached();
     };
@@ -381,6 +414,7 @@ const ArchiveApp: React.FC = () => {
   );
 
   const exitFocus = useCallback(() => {
+    const closingId = focusedId;
     clearVcrTimers();
     playExitFocus();
     setFocusedId(null);
@@ -388,7 +422,12 @@ const ArchiveApp: React.FC = () => {
     setZoomZone(null);
     setInfoOpen(false);
     setVcrPhase('idle');
-  }, [clearVcrTimers]);
+    if (closingId) {
+      window.setTimeout(() => {
+        releaseFocusEntryTextures(closingId);
+      }, 240);
+    }
+  }, [clearVcrTimers, focusedId]);
 
   // Choreographed 3D VCR insertion sequence (supports single-file movies & TV episodes)
   const handlePlayInVcr = useCallback(
@@ -741,6 +780,7 @@ const ArchiveApp: React.FC = () => {
             activeIndex={clampedIndex}
             wearLevel={db.settings.wearLevel}
             scrollSpeed={db.settings.scrollSpeed ?? 1.0}
+            edgeScrollDisabled={Boolean(focusedId) || settingsOpen || libraryOpen || editorOpen}
             focusedId={focusedId}
             focusStep={focusStep}
             zoomZone={zoomZone}

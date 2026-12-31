@@ -1,4 +1,4 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { TextZoomZone, VhsEntry } from '../../types/vhs';
@@ -476,6 +476,36 @@ export const CassetteModel: React.FC<CassetteModelProps> = ({
       }),
     []
   );
+
+  useEffect(() => {
+    return () => {
+      bodyGeo.dispose();
+      frontMaskGeo.dispose();
+      dustFlapGeo.dispose();
+      glassLeftGeo.dispose();
+      glassRightGeo.dispose();
+      innerTrayGeo.dispose();
+      labelWellGeo.dispose();
+    };
+  }, [
+    bodyGeo,
+    frontMaskGeo,
+    dustFlapGeo,
+    glassLeftGeo,
+    glassRightGeo,
+    innerTrayGeo,
+    labelWellGeo,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      frontShellMat.dispose();
+      backShellMat.dispose();
+      bodyEdgeMat.dispose();
+      taupeFlapMat.dispose();
+      glassMat.dispose();
+    };
+  }, [frontShellMat, backShellMat, bodyEdgeMat, taupeFlapMat, glassMat]);
 
   return (
     <group

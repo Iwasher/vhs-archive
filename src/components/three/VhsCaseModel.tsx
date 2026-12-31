@@ -42,6 +42,8 @@ interface VhsCaseModelProps {
   textureTier?: 'shelf' | 'full';
   /** Lazy-load back cover, top flap, and cassette labels only when hovered or focused */
   loadDetails?: boolean;
+  /** Priority boost for center-viewport shelf tapes during initial async loading */
+  loadPriority?: number;
   onSelect?: () => void;
   onCaseClick?: () => void;
   onCassetteClick?: () => void;
@@ -61,6 +63,7 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
   interactiveFocus = false,
   textureTier = 'full',
   loadDetails = true,
+  loadPriority = 0,
   onSelect,
   onCaseClick,
   onCassetteClick,
@@ -78,9 +81,9 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
   const currentTint = useRef(new THREE.Color('#ffffff'));
   const targetTintColor = useMemo(() => new THREE.Color(), []);
 
-  const frontTex = useVhsSlotTexture(entry, 'frontCover', wearLevel, textureTier, true);
+  const frontTex = useVhsSlotTexture(entry, 'frontCover', wearLevel, textureTier, true, loadPriority);
   const backTex = useVhsSlotTexture(entry, 'backCover', wearLevel, textureTier, loadDetails);
-  const spineTex = useVhsSlotTexture(entry, 'spine', wearLevel, textureTier, true);
+  const spineTex = useVhsSlotTexture(entry, 'spine', wearLevel, textureTier, true, loadPriority);
   const topFlapTex = useVhsTopFlapTexture(entry, wearLevel, loadDetails || shelfPeek > 0);
 
   const isClamshell = entry.caseStyle === 'clamshell';

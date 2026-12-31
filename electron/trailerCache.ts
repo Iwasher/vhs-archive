@@ -90,6 +90,9 @@ export function registerMediaProtocol(): void {
         }
         const chunkSize = end - start + 1;
         const nodeStream = fs.createReadStream(filePath, { start, end });
+        nodeStream.on('error', () => {
+          if (!nodeStream.destroyed) nodeStream.destroy();
+        });
         const webStream = Readable.toWeb(nodeStream) as unknown as ConstructorParameters<typeof Response>[0];
         return new Response(webStream, {
           status: 206,
@@ -105,6 +108,9 @@ export function registerMediaProtocol(): void {
       }
 
       const nodeStream = fs.createReadStream(filePath);
+      nodeStream.on('error', () => {
+        if (!nodeStream.destroyed) nodeStream.destroy();
+      });
       const webStream = Readable.toWeb(nodeStream) as unknown as ConstructorParameters<typeof Response>[0];
       return new Response(webStream, {
         status: 200,
