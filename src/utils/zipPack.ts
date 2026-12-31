@@ -126,6 +126,20 @@ export const AI_SCHEMA_TEMPLATE: VhsZipManifest = {
           { file: 'album/still-02.jpg', caption: 'Neo-Tokyo skyline matte painting' },
         ],
       },
+      seasons: [
+        {
+          seasonNumber: 1,
+          episodes: [
+            {
+              episodeNumber: 1,
+              title: 'eps1.0_hellofriend.mov',
+              runtime: '62 MIN',
+              localPath: 'B:\\TV\\Mr. Robot\\Season 1\\S01E01.mkv',
+              thumbnail: 'album/s01e01-thumb.jpg',
+            },
+          ],
+        },
+      ],
     },
   ],
 };
@@ -141,12 +155,16 @@ Asset dimensions (recommended):
 - assets/cassette-label.png: 1024×384 (landscape cassette front sticker)
 - assets/cassette-edge.png: 1024×160 (landscape cassette top/edge sticker)
 - assets/logo.png: transparent PNG or SVG title logo decal
-- album/*.jpg or *.png: widescreen 16:9 gallery stills
+- album/*.jpg or *.png: widescreen 16:9 gallery stills (and optional episode thumbnails)
 
 Rules:
 - "caseStyle" must be "slipcase", "clamshell", or "rigid_box".
-- Keep "description" (printed VHS back cover copy) distinct from "appDescription" (summary inside the clickable logo overlay).
-- "links.trailerUrl" supports YouTube/Vimeo URLs, direct MP4 URLs, or local video paths.
+- Keep "description" (printed VHS back cover copy) distinct from "appDescription" (editorial summary inside the clickable logo overlay).
+- "links.trailerUrl" supports YouTube (16:9), TikTok (9:16), Vimeo, direct MP4 URLs, or local video paths. YouTube/TikTok links are automatically cached to local 720p H.264 MP4s via yt-dlp.
+- For single-file movies, OMIT "seasons" and set "links.localPath" + "links.localPathType": "file".
+- For TV series, either:
+  1) Provide the optional "seasons" array (each with "seasonNumber" and "episodes": [{ "episodeNumber", "title", "runtime", "localPath", "thumbnail" }]), OR
+  2) Omit "seasons" and set "links.localPathType": "folder" pointing to the series root folder (e.g. "B:\\Mr. Robot") — the app will recursively scan Season folders & S##E## / 1x01 files automatically.
 - You can include multiple objects inside "entries" to batch-import an entire collection in one zip.`;
 
 function mimeFromName(filename: string): string {
