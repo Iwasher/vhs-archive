@@ -8,7 +8,7 @@ import {
   registerMediaProtocol,
   TrailerCacheService,
 } from './trailerCache';
-import { scanSeriesFolder } from './seriesScanner';
+import { scanSeriesFolder, syncSeriesEpisodes } from './seriesScanner';
 import type { ArchiveDatabase } from './types';
 
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
@@ -255,6 +255,21 @@ function registerIpcHandlers(): void {
   ipcMain.handle('series:scanFolder', (_event, folderPath: string) => {
     return scanSeriesFolder(folderPath);
   });
+
+  ipcMain.handle(
+    'series:syncEpisodes',
+    (
+      _event,
+      payload: {
+        id: string;
+        seasons?: import('./types').VhsSeason[];
+        localPath?: string;
+        localPathType?: 'file' | 'folder';
+      }
+    ) => {
+      return syncSeriesEpisodes(payload);
+    }
+  );
 }
 
 function createWindow(): void {

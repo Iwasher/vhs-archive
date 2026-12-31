@@ -273,6 +273,23 @@ export async function scanSeriesFolder(
   return [];
 }
 
+export async function syncSeriesEpisodes(payload: {
+  id: string;
+  seasons?: import('../types/vhs').VhsSeason[];
+  localPath?: string;
+  localPathType?: 'file' | 'folder';
+}): Promise<import('../types/vhs').SyncSeriesResult> {
+  if (window.vhsApi?.syncSeriesEpisodes) {
+    return window.vhsApi.syncSeriesEpisodes(payload);
+  }
+  return {
+    seasons: payload.seasons || [],
+    changed: false,
+    removedCount: 0,
+    addedCount: 0,
+  };
+}
+
 export function onTrailerProgress(
   cb: (state: import('../types/vhs').TrailerCacheState) => void
 ): () => void {

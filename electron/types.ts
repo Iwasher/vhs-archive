@@ -111,6 +111,8 @@ export interface VhsEntry {
   seasons?: VhsSeason[];
   /** Last selected/played episode code for TV series (e.g. "S01E01") */
   lastEpisodeCode?: string;
+  /** Persistent watched episode map keyed by normalized localPath or episode code */
+  watchedEpisodes?: Record<string, boolean>;
   caseStyle: CaseStyle;
   palette: VhsPalette;
   textures: VhsTextures;
@@ -119,6 +121,13 @@ export interface VhsEntry {
   playAnimation: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface SyncSeriesResult {
+  seasons: VhsSeason[];
+  changed: boolean;
+  removedCount: number;
+  addedCount: number;
 }
 
 export interface ArchiveSettings {

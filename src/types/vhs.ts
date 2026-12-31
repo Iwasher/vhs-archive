@@ -120,6 +120,8 @@ export interface VhsEntry {
   seasons?: VhsSeason[];
   /** Last selected/played episode code for TV series (e.g. "S01E01") */
   lastEpisodeCode?: string;
+  /** Persistent watched episode map keyed by normalized localPath or episode code */
+  watchedEpisodes?: Record<string, boolean>;
   caseStyle: CaseStyle;
   palette: VhsPalette;
   textures: VhsTextures;
@@ -128,6 +130,13 @@ export interface VhsEntry {
   playAnimation: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface SyncSeriesResult {
+  seasons: VhsSeason[];
+  changed: boolean;
+  removedCount: number;
+  addedCount: number;
 }
 
 export interface ArchiveSettings {
@@ -208,6 +217,12 @@ export interface VhsElectronApi {
   getTrailerCacheState: () => Promise<TrailerCacheState>;
   resolveCachedTrailerUrl: (filePath: string) => Promise<{ exists: boolean; mediaUrl?: string }>;
   scanSeriesFolder: (folderPath: string) => Promise<VhsSeason[]>;
+  syncSeriesEpisodes: (payload: {
+    id: string;
+    seasons?: VhsSeason[];
+    localPath?: string;
+    localPathType?: 'file' | 'folder';
+  }) => Promise<SyncSeriesResult>;
   onTrailerProgress: (cb: (state: TrailerCacheState) => void) => () => void;
   onTrailerCached: (cb: (ev: TrailerCachedEvent) => void) => () => void;
 }

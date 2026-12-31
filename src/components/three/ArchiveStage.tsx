@@ -329,7 +329,7 @@ const InnerStage: React.FC<InnerStageProps> = ({
     if (camera instanceof THREE.PerspectiveCamera) {
       const wantRightColumnOffset =
         Boolean(focusedEntry) && vcrPhase === 'idle' && !zoomZone && size.width >= 900;
-      const targetOffsetX = wantRightColumnOffset ? size.width * 0.14 : 0;
+      const targetOffsetX = wantRightColumnOffset ? size.width * 0.175 : 0;
       const prevOffset = viewOffsetXRef.current;
       const nextOffset = THREE.MathUtils.lerp(
         prevOffset,

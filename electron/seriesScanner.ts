@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import type { VhsEpisode, VhsSeason } from './types';
+import type { SyncSeriesResult, VhsEpisode, VhsSeason } from './types';
 import { buildMediaUrl } from './trailerCache';
 
 const VIDEO_EXTS = new Set(['.mkv', '.mp4', '.avi', '.mov', '.m4v', '.wmv', '.mpeg', '.mpg', '.lnk']);
@@ -19,6 +19,11 @@ function cleanTitle(raw: string): string {
     .replace(/[._]+/g, ' ')
     .replace(/\s{2,}/g, ' ')
     .trim();
+}
+
+function normalizePathKey(p: string): string {
+  const cleaned = path.normalize(p.trim());
+  return process.platform === 'win32' ? cleaned.toLowerCase() : cleaned;
 }
 
 function parseSeasonFromFolderName(folderName: string): number | null {
@@ -57,16 +62,51 @@ function parseEpisodeFromFilename(filename: string, inheritedSeason: number | nu
     };
   }
 
-  // Pattern 3: Inside a Season folder -> E01 / Ep01 / eps1.0 / leading 01
+  // Pattern 3: Ep# / E## / eps1.0 (works in Season subfolders or defaults to Season 1)
+  const epExplicitMatch =
+    /(?:^|[\s._-])(?:ep|eps|episode|e)[\s._-]*0*(\d{1,3})(?:[._](\d+))?(?:[\s._-]+(.*))?$/i.exec(
+      base
+    );
+  if (epExplicitMatch) {
+    const epNum =
+      epExplicitMatch[2] !== undefined
+        ? parseInt(epExplicitMatch[2], 10) + 1
+        : parseInt(epExplicitMatch[1], 10);
+    if (epNum > 0 && epNum < 300) {
+      const rawRest = epExplicitMatch[3] ? cleanTitle(epExplicitMatch[3]) : '';
+      return {
+        seasonNumber: inheritedSeason ?? 1,
+        episodeNumber: epNum,
+        title: rawRest || filename,
+      };
+    }
+  }
+
+  // Pattern 4: _## suffix/separator (e.g. Show_08.mkv or Show_08_Title.mkv)
+  const underMatch = /_0*(\d{1,3})(?:[._\s-]+(.*))?$/i.exec(base);
+  if (underMatch) {
+    const epNum = parseInt(underMatch[1], 10);
+    if (epNum > 0 && epNum < 300) {
+      const rawRest = underMatch[2] ? cleanTitle(underMatch[2]) : '';
+      return {
+        seasonNumber: inheritedSeason ?? 1,
+        episodeNumber: epNum,
+        title: rawRest || filename,
+      };
+    }
+  }
+
+  // Pattern 5: Inside a Season folder -> leading numeric 01 / 01 - Title
   if (inheritedSeason !== null) {
-    const epMatch = /(?:^|[\s._-])(?:ep|eps|e)?0*(\d{1,3})(?:[._](\d+))?(?:[\s._-]+(.*))?$/i.exec(base);
-    if (epMatch) {
-      const epNum = epMatch[2] !== undefined ? parseInt(epMatch[2], 10) + 1 : parseInt(epMatch[1], 10);
+    const numMatch = /^\s*0*(\d{1,3})(?:[\s._-]+(.*))?$/i.exec(base);
+    if (numMatch) {
+      const epNum = parseInt(numMatch[1], 10);
       if (epNum > 0 && epNum < 300) {
+        const rawRest = numMatch[2] ? cleanTitle(numMatch[2]) : '';
         return {
           seasonNumber: inheritedSeason,
           episodeNumber: epNum,
-          title: filename,
+          title: rawRest || filename,
         };
       }
     }
@@ -176,4 +216,105 @@ export function scanSeriesFolder(rootFolderPath: string): VhsSeason[] {
     }));
 
   return seasons;
+}
+
+/**
+ * Live filesystem verification & merge for TV series episodes:
+ * 1. Prunes any saved episodes whose `localPath` no longer exists on disk.
+ * 2. When `localPathType === 'folder'`, recursively scans for newly added video/.lnk files
+ *    and merges them into existing seasons without wiping saved titles/runtimes/thumbnails.
+ */
+export function syncSeriesEpisodes(entry: {
+  id: string;
+  seasons?: VhsSeason[];
+  localPath?: string;
+  localPathType?: 'file' | 'folder';
+}): SyncSeriesResult {
+  const originalSeasons = Array.isArray(entry.seasons) ? entry.seasons : [];
+  let originalCount = 0;
+  let removedCount = 0;
+  let addedCount = 0;
+
+  const seasonMap = new Map<number, Map<string, VhsEpisode>>();
+  const prevBySlot = new Map<string, VhsEpisode>();
+
+  for (const s of originalSeasons) {
+    if (!s || typeof s.seasonNumber !== 'number' || !Array.isArray(s.episodes)) continue;
+    for (const ep of s.episodes) {
+      if (!ep) continue;
+      originalCount += 1;
+      prevBySlot.set(`${s.seasonNumber}:${ep.episodeNumber}`, ep);
+
+      const existsOnDisk = Boolean(ep.localPath && fs.existsSync(ep.localPath));
+      if (!existsOnDisk) {
+        removedCount += 1;
+        continue;
+      }
+
+      let epMap = seasonMap.get(s.seasonNumber);
+      if (!epMap) {
+        epMap = new Map();
+        seasonMap.set(s.seasonNumber, epMap);
+      }
+      epMap.set(normalizePathKey(ep.localPath), { ...ep });
+    }
+  }
+
+  if (
+    entry.localPathType === 'folder' &&
+    entry.localPath &&
+    fs.existsSync(entry.localPath)
+  ) {
+    const scanned = scanSeriesFolder(entry.localPath);
+    for (const s of scanned) {
+      let epMap = seasonMap.get(s.seasonNumber);
+      if (!epMap) {
+        epMap = new Map();
+        seasonMap.set(s.seasonNumber, epMap);
+      }
+      for (const scannedEp of s.episodes) {
+        const key = normalizePathKey(scannedEp.localPath);
+        const existing = epMap.get(key);
+        if (existing) {
+          if (!existing.thumbnail && scannedEp.thumbnail) {
+            existing.thumbnail = scannedEp.thumbnail;
+          }
+          continue;
+        }
+        // Preserve custom title/runtime/thumbnail if replacing same slot number
+        const slotSaved = prevBySlot.get(`${s.seasonNumber}:${scannedEp.episodeNumber}`);
+        epMap.set(key, {
+          ...scannedEp,
+          title: slotSaved?.title || scannedEp.title,
+          runtime: slotSaved?.runtime || scannedEp.runtime,
+          thumbnail: slotSaved?.thumbnail || scannedEp.thumbnail,
+        });
+        addedCount += 1;
+      }
+    }
+  }
+
+  const seasons: VhsSeason[] = [...seasonMap.entries()]
+    .filter(([, epMap]) => epMap.size > 0)
+    .sort(([a], [b]) => a - b)
+    .map(([seasonNumber, epMap]) => ({
+      seasonNumber,
+      episodes: [...epMap.values()].sort((a, b) => {
+        if (a.episodeNumber !== b.episodeNumber) return a.episodeNumber - b.episodeNumber;
+        return a.title.localeCompare(b.title, undefined, { numeric: true });
+      }),
+    }));
+
+  const changed =
+    removedCount > 0 ||
+    addedCount > 0 ||
+    seasons.length !== originalSeasons.length ||
+    seasons.reduce((sum, s) => sum + s.episodes.length, 0) !== originalCount;
+
+  return {
+    seasons,
+    changed,
+    removedCount,
+    addedCount,
+  };
 }

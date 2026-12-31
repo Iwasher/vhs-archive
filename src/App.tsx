@@ -6,6 +6,7 @@ import type {
   TextZoomZone,
   TrailerCacheState,
   VhsEntry,
+  VhsEpisode,
 } from './types/vhs';
 import {
   cacheAllTrailers,
@@ -23,9 +24,11 @@ import {
   saveDatabase,
   scanSeriesFolder,
   showInFolder,
+  syncSeriesEpisodes,
 } from './utils/storageBridge';
 import { importZipPack } from './utils/zipPack';
 import { sortEntriesByYear } from './utils/sortEntries';
+import { setEpisodeWatchedState } from './utils/watchedStorage';
 import {
   isSoundMuted,
   playCassetteClack,
@@ -41,7 +44,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { Header } from './components/ui/Header';
 import { WaveCallout } from './components/ui/WaveCallout';
 import { BrowseBottomHud } from './components/ui/BrowseBottomHud';
-import { FocusOverlay } from './components/ui/FocusOverlay';
+import { FocusOverlay, type EpisodePlayRequest } from './components/ui/FocusOverlay';
 import { AddEditModal } from './components/ui/AddEditModal';
 import { SettingsModal } from './components/ui/SettingsModal';
 import { LibraryDrawer } from './components/ui/LibraryDrawer';
@@ -64,9 +67,10 @@ const ArchiveApp: React.FC = () => {
   // Sound FX state (Web Audio API, persisted in localStorage)
   const [soundMuted, setSoundMuted] = useState<boolean>(() => isSoundMuted());
 
-  // Trailer cache state (yt-dlp background queue + resolved vhs-media:// URLs)
+  // Trailer cache & TV series sync state
   const [trailerCacheState, setTrailerCacheState] = useState<TrailerCacheState | null>(null);
   const [cachedMediaUrls, setCachedMediaUrls] = useState<Record<string, string>>({});
+  const [syncingEpisodes, setSyncingEpisodes] = useState(false);
 
   // Focus Mode state
   const [focusedId, setFocusedId] = useState<string | null>(null);
@@ -284,6 +288,54 @@ const ArchiveApp: React.FC = () => {
     [persistDb]
   );
 
+  const handleToggleWatchedEpisode = useCallback(
+    (entryId: string, seasonNumber: number, episode: VhsEpisode, nextWatched: boolean) => {
+      const current = dbRef.current;
+      const target = current.entries.find((e) => e.id === entryId);
+      if (!target) return;
+      const watchedEpisodes = setEpisodeWatchedState(target, seasonNumber, episode, nextWatched);
+      const nextEntries = current.entries.map((e) =>
+        e.id === entryId ? { ...e, watchedEpisodes } : e
+      );
+      void persistDb({ ...current, entries: nextEntries });
+    },
+    [persistDb]
+  );
+
+  const runSyncEpisodes = useCallback(
+    async (entry: VhsEntry, manual = false) => {
+      if (!isElectronEnv()) return;
+      if (entry.localPathType !== 'folder' && !entry.seasons?.length) return;
+      setSyncingEpisodes(true);
+      try {
+        const res = await syncSeriesEpisodes({
+          id: entry.id,
+          seasons: entry.seasons,
+          localPath: entry.localPath,
+          localPathType: entry.localPathType,
+        });
+        if (res.changed) {
+          const current = dbRef.current;
+          const nextEntries = current.entries.map((e) =>
+            e.id === entry.id
+              ? { ...e, seasons: res.seasons.length > 0 ? res.seasons : undefined }
+              : e
+          );
+          await persistDb({ ...current, entries: nextEntries });
+          const parts: string[] = [];
+          if (res.addedCount > 0) parts.push(`+${res.addedCount} added`);
+          if (res.removedCount > 0) parts.push(`${res.removedCount} missing removed`);
+          if (parts.length > 0) notify(`Episodes synced: ${parts.join(', ')}`);
+        } else if (manual) {
+          notify('All episode files verified on disk.');
+        }
+      } finally {
+        setSyncingEpisodes(false);
+      }
+    },
+    [persistDb, notify]
+  );
+
   const enterFocus = useCallback(
     (entry: VhsEntry) => {
       clearVcrTimers();
@@ -294,18 +346,10 @@ const ArchiveApp: React.FC = () => {
       setInfoOpen(false);
       setVcrPhase('idle');
 
-      // On-demand priority trailer caching & local series folder discovery (Electron only)
+      // On-demand priority trailer caching & live TV series filesystem sync (Electron only)
       if (isElectronEnv()) {
-        if (entry.localPathType === 'folder' && entry.localPath && !entry.seasons?.length) {
-          void scanSeriesFolder(entry.localPath).then((seasons) => {
-            if (seasons.length > 0) {
-              const current = dbRef.current;
-              const nextEntries = current.entries.map((e) =>
-                e.id === entry.id ? { ...e, seasons } : e
-              );
-              void persistDb({ ...current, entries: nextEntries });
-            }
-          });
+        if (entry.localPathType === 'folder' || entry.seasons?.length) {
+          void runSyncEpisodes(entry, false);
         }
 
         const remoteUrl = entry.trailerUrl?.trim();
@@ -333,7 +377,7 @@ const ArchiveApp: React.FC = () => {
         }
       }
     },
-    [clearVcrTimers, persistDb]
+    [clearVcrTimers, runSyncEpisodes]
   );
 
   const exitFocus = useCallback(() => {
@@ -348,7 +392,7 @@ const ArchiveApp: React.FC = () => {
 
   // Choreographed 3D VCR insertion sequence (supports single-file movies & TV episodes)
   const handlePlayInVcr = useCallback(
-    (episodeOverride?: { code: string; localPath: string; title: string }) => {
+    (episodeOverride?: EpisodePlayRequest) => {
       if (!focusedEntry || vcrPhase !== 'idle') return;
       clearVcrTimers();
       playVcrLoad();
@@ -356,6 +400,23 @@ const ArchiveApp: React.FC = () => {
       setZoomZone(null);
       setFocusStep(1);
       setVcrPhase('eject');
+
+      // Automatically mark launched episode as watched and persist selection
+      if (episodeOverride) {
+        const watchedEpisodes = setEpisodeWatchedState(
+          focusedEntry,
+          episodeOverride.seasonNumber,
+          episodeOverride.episode,
+          true
+        );
+        const current = dbRef.current;
+        const nextEntries = current.entries.map((e) =>
+          e.id === focusedEntry.id
+            ? { ...e, lastEpisodeCode: episodeOverride.code, watchedEpisodes }
+            : e
+        );
+        void persistDb({ ...current, entries: nextEntries });
+      }
 
       const launchPath = episodeOverride?.localPath || focusedEntry.localPath;
       const playLabel = episodeOverride
@@ -386,7 +447,7 @@ const ArchiveApp: React.FC = () => {
 
       vcrTimersRef.current = [t1, t2, t3];
     },
-    [focusedEntry, vcrPhase, clearVcrTimers, notify]
+    [focusedEntry, vcrPhase, clearVcrTimers, notify, persistDb]
   );
 
   const handleEjectVcr = useCallback(() => {
@@ -758,6 +819,11 @@ const ArchiveApp: React.FC = () => {
             soundMuted={soundMuted}
             cachedMediaUrl={cachedMediaUrls[focusedEntry.id]}
             trailerStatus={trailerCacheState?.statuses[focusedEntry.id]}
+            syncingEpisodes={syncingEpisodes}
+            onSyncEpisodes={
+              isElectronEnv() ? () => void runSyncEpisodes(focusedEntry, true) : undefined
+            }
+            onToggleWatchedEpisode={handleToggleWatchedEpisode}
             onRefetchTrailer={handleRefetchTrailer}
             onSelectEpisode={handleSelectEpisode}
             onToggleMute={handleToggleMute}

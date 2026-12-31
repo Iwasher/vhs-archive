@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Check,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
@@ -26,6 +27,20 @@ import type {
 import type { VcrPhase } from '../three/ArchiveStage';
 import { generateAlbumStillDataUrl } from '../../utils/proceduralTextures';
 import { isElectronEnv } from '../../utils/storageBridge';
+import { playShelfTick } from '../../utils/soundFx';
+import {
+  formatEpisodeCode,
+  isEpisodeWatched,
+  resolveNextUnwatchedEpisode,
+} from '../../utils/watchedStorage';
+
+export interface EpisodePlayRequest {
+  seasonNumber: number;
+  episode: VhsEpisode;
+  code: string;
+  localPath: string;
+  title: string;
+}
 
 interface FocusOverlayProps {
   entry: VhsEntry;
@@ -38,11 +53,20 @@ interface FocusOverlayProps {
   cachedMediaUrl?: string;
   /** Current yt-dlp job status for this entry */
   trailerStatus?: TrailerJobStatus;
+  /** True while filesystem syncSeriesEpisodes is running */
+  syncingEpisodes?: boolean;
+  onSyncEpisodes?: () => void;
+  onToggleWatchedEpisode: (
+    entryId: string,
+    seasonNumber: number,
+    episode: VhsEpisode,
+    nextWatched: boolean
+  ) => void;
   onRefetchTrailer: (entryId: string, url: string) => void;
   onSelectEpisode: (entryId: string, episodeCode: string) => void;
   onToggleMute: () => void;
   onToggleInfo: () => void;
-  onPlayVcr: (episodeOverride?: { code: string; localPath: string; title: string }) => void;
+  onPlayVcr: (episodeOverride?: EpisodePlayRequest) => void;
   onEjectVcr: () => void;
   onBack: () => void;
   onLaunchFile: () => void;
@@ -97,17 +121,6 @@ function getTrailerEmbedInfo(raw?: string): TrailerEmbedInfo {
   return { kind: 'none', src: '', aspect: 'landscape' };
 }
 
-function formatEpisodeCode(seasonNum: number, epNum: number): string {
-  return `S${String(seasonNum).padStart(2, '0')}E${String(epNum).padStart(2, '0')}`;
-}
-
-function parseEpisodeCode(code?: string): { season: number; ep: number } | null {
-  if (!code) return null;
-  const m = /S(\d+)E(\d+)/i.exec(code);
-  if (!m) return null;
-  return { season: parseInt(m[1], 10), ep: parseInt(m[2], 10) };
-}
-
 const FEATHERED_MASK_STYLE: React.CSSProperties = {
   WebkitMaskImage:
     'linear-gradient(to right, transparent 0%, black 15%, black 85%, transparent 100%), linear-gradient(to bottom, transparent 0%, black 15%, black 85%, transparent 100%)',
@@ -118,8 +131,9 @@ const FEATHERED_MASK_STYLE: React.CSSProperties = {
 };
 
 const EPISODES_BOTTOM_FADE_STYLE: React.CSSProperties = {
-  WebkitMaskImage: 'linear-gradient(to bottom, black 0%, black 76%, transparent 100%)',
-  maskImage: 'linear-gradient(to bottom, black 0%, black 76%, transparent 100%)',
+  WebkitMaskImage: 'linear-gradient(to bottom, black 0%, black 82%, transparent 100%)',
+  maskImage: 'linear-gradient(to bottom, black 0%, black 82%, transparent 100%)',
+  overscrollBehavior: 'contain',
 };
 
 export const FocusOverlay: React.FC<FocusOverlayProps> = ({
@@ -130,6 +144,9 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
   soundMuted,
   cachedMediaUrl,
   trailerStatus = 'idle',
+  syncingEpisodes = false,
+  onSyncEpisodes,
+  onToggleWatchedEpisode,
   onRefetchTrailer,
   onSelectEpisode,
   onToggleMute,
@@ -148,11 +165,18 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
   const [videoReady, setVideoReady] = useState(false);
   const [videoAspect, setVideoAspect] = useState<number | null>(null);
   const [kenBurnsIdx, setKenBurnsIdx] = useState(0);
+  const [logoFailed, setLogoFailed] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const episodeRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const autoScrolledEntryRef = useRef<string | null>(null);
 
   const isElectron = isElectronEnv();
   const hasRemoteTrailer = Boolean(entry.trailerUrl && /^https?:\/\//i.test(entry.trailerUrl.trim()));
   const trailerInfo = useMemo(() => getTrailerEmbedInfo(entry.trailerUrl), [entry.trailerUrl]);
+
+  useEffect(() => {
+    setLogoFailed(false);
+  }, [entry.id, entry.logoDecalUrl]);
 
   // Use uploaded/zipped album photos, or generate 3 crisp widescreen procedural stills automatically
   const album: VhsAlbumItem[] = useMemo(() => {
@@ -167,28 +191,51 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
   const seasons = useMemo(() => entry.seasons || [], [entry.seasons]);
   const hasEpisodes = seasons.length > 0 && seasons.some((s) => s.episodes.length > 0);
 
-  const initialSelection = useMemo(() => {
-    const parsed = parseEpisodeCode(entry.lastEpisodeCode);
-    if (parsed) {
-      const s = seasons.find((ss) => ss.seasonNumber === parsed.season);
-      const ep = s?.episodes.find((e) => e.episodeNumber === parsed.ep);
-      if (s && ep) return { seasonNumber: s.seasonNumber, episodeNumber: ep.episodeNumber };
-    }
-    const firstSeason = seasons[0];
-    const firstEp = firstSeason?.episodes[0];
-    return {
-      seasonNumber: firstSeason?.seasonNumber ?? 1,
-      episodeNumber: firstEp?.episodeNumber ?? 1,
-    };
-  }, [entry.id, entry.lastEpisodeCode, seasons]);
+  const [selectedSeasonNum, setSelectedSeasonNum] = useState<number>(() => {
+    const pick = resolveNextUnwatchedEpisode(entry, seasons);
+    return pick.seasonNumber;
+  });
+  const [selectedEpNum, setSelectedEpNum] = useState<number>(() => {
+    const pick = resolveNextUnwatchedEpisode(entry, seasons);
+    return pick.episodeNumber;
+  });
 
-  const [selectedSeasonNum, setSelectedSeasonNum] = useState<number>(initialSelection.seasonNumber);
-  const [selectedEpNum, setSelectedEpNum] = useState<number>(initialSelection.episodeNumber);
-
+  // When entering a series in Focus Mode, pick next unwatched episode (or last watched) & scroll into view
   useEffect(() => {
-    setSelectedSeasonNum(initialSelection.seasonNumber);
-    setSelectedEpNum(initialSelection.episodeNumber);
-  }, [entry.id, initialSelection.seasonNumber, initialSelection.episodeNumber]);
+    if (!hasEpisodes) {
+      autoScrolledEntryRef.current = null;
+      return;
+    }
+    const pick = resolveNextUnwatchedEpisode(entry, seasons);
+    setSelectedSeasonNum(pick.seasonNumber);
+    setSelectedEpNum(pick.episodeNumber);
+    autoScrolledEntryRef.current = entry.id;
+
+    const code = formatEpisodeCode(pick.seasonNumber, pick.episodeNumber);
+    requestAnimationFrame(() => {
+      const row = episodeRowRefs.current.get(code);
+      row?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entry.id]);
+
+  // If live sync removes/updates the currently selected episode so it no longer exists, select first remaining unwatched
+  useEffect(() => {
+    if (!hasEpisodes) return;
+    const currentSeason = seasons.find((s) => s.seasonNumber === selectedSeasonNum);
+    const stillExists = Boolean(
+      currentSeason?.episodes.some((e) => e.episodeNumber === selectedEpNum)
+    );
+    if (!stillExists) {
+      const pick = resolveNextUnwatchedEpisode(entry, seasons);
+      setSelectedSeasonNum(pick.seasonNumber);
+      setSelectedEpNum(pick.episodeNumber);
+      const code = formatEpisodeCode(pick.seasonNumber, pick.episodeNumber);
+      requestAnimationFrame(() => {
+        episodeRowRefs.current.get(code)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      });
+    }
+  }, [seasons, hasEpisodes, selectedSeasonNum, selectedEpNum, entry]);
 
   const activeSeason = useMemo(
     () => seasons.find((s) => s.seasonNumber === selectedSeasonNum) || seasons[0] || null,
@@ -267,21 +314,144 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
     (!nativeVideoUrl && trailerInfo.aspect === 'vertical');
 
   const appDesc = entry.appDescription?.trim() || entry.description;
+  const showDecalImage = Boolean(entry.logoDecalUrl && !logoFailed);
 
   const handleEpisodePick = (seasonNum: number, ep: VhsEpisode, launchNow = false) => {
     setSelectedSeasonNum(seasonNum);
     setSelectedEpNum(ep.episodeNumber);
     const code = formatEpisodeCode(seasonNum, ep.episodeNumber);
+    playShelfTick();
     onSelectEpisode(entry.id, code);
     if (launchNow) {
-      onPlayVcr({ code, localPath: ep.localPath, title: ep.title });
+      onPlayVcr({
+        seasonNumber: seasonNum,
+        episode: ep,
+        code,
+        localPath: ep.localPath,
+        title: ep.title,
+      });
     }
   };
+
+  const stopBubble = (e: React.SyntheticEvent) => {
+    e.stopPropagation();
+  };
+
+  const renderVideoInner = () => (
+    <>
+      {/* Soft Ken Burns album still loop shown while yt-dlp caches the MP4 */}
+      {(showKenBurns || (Boolean(nativeVideoUrl) && !videoReady)) && (
+        <div
+          className={[
+            'pointer-events-none absolute inset-0 overflow-hidden bg-black transition-opacity duration-700',
+            videoReady ? 'opacity-0' : 'opacity-100',
+          ].join(' ')}
+        >
+          <img
+            key={`${entry.id}-kb-${kenBurnsIdx}`}
+            src={album[kenBurnsIdx % album.length]?.url}
+            alt={entry.title}
+            className="ken-burns-loop h-full w-full object-cover opacity-80"
+          />
+          {isCachingInProgress && (
+            <div className="pointer-events-none absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center gap-2 border border-white/15 bg-black/55 px-3 py-1.5 backdrop-blur-md">
+              <RefreshCw className="h-3 w-3 animate-spin text-[#f5a64a]" />
+              <span className="font-mono text-[9px] uppercase tracking-[0.16em] text-white/85">
+                Caching trailer...
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Native local <video> (instant Range seeking & looping via vhs-media://) */}
+      {nativeVideoUrl && (
+        <video
+          ref={videoRef}
+          key={nativeVideoUrl}
+          src={nativeVideoUrl}
+          autoPlay
+          loop
+          playsInline
+          preload="auto"
+          muted={videoMuted}
+          onLoadedMetadata={(e) => {
+            const v = e.currentTarget;
+            if (v.videoWidth > 0 && v.videoHeight > 0) {
+              setVideoAspect(v.videoWidth / v.videoHeight);
+            }
+          }}
+          onCanPlay={() => setVideoReady(true)}
+          className={[
+            'h-full w-full bg-transparent object-cover transition-opacity duration-700',
+            videoReady ? 'opacity-100' : 'opacity-0',
+          ].join(' ')}
+        />
+      )}
+
+      {/* Browser-preview iframe fallback when running outside Electron without local MP4 */}
+      {showIframeFallback && (
+        <iframe
+          key={trailerInfo.src}
+          src={trailerInfo.src}
+          title={`${entry.title} Trailer`}
+          className="h-full w-full border-0 bg-transparent"
+          allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+          allowFullScreen
+        />
+      )}
+
+      {/* Soft radial OLED black vignette dissolving all edges seamlessly into #000000 */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            'radial-gradient(ellipse at center, transparent 48%, rgba(0,0,0,0.62) 79%, #000000 100%)',
+        }}
+      />
+
+      {/* Hover-only Mute/Unmute & Re-fetch Trailer controls (positioned inside 15%–85% opaque mask band) */}
+      <div className="pointer-events-auto absolute bottom-8 right-8 z-10 flex items-center gap-1.5 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+        {nativeVideoUrl && (
+          <button
+            id="btn-video-mute"
+            type="button"
+            onClick={() => setVideoMuted((m) => !m)}
+            title={videoMuted ? 'Unmute trailer' : 'Mute trailer'}
+            className="flex h-7 w-7 items-center justify-center border border-white/25 bg-black/75 text-white/85 backdrop-blur-sm transition-colors hover:border-[#f5a64a] hover:text-white"
+          >
+            {videoMuted ? (
+              <VolumeX className="h-3.5 w-3.5" />
+            ) : (
+              <Volume2 className="h-3.5 w-3.5" />
+            )}
+          </button>
+        )}
+        {hasRemoteTrailer && isElectron && (
+          <button
+            id="btn-video-refetch"
+            type="button"
+            onClick={() => onRefetchTrailer(entry.id, entry.trailerUrl!.trim())}
+            title="Re-fetch trailer via yt-dlp"
+            className="flex h-7 w-7 items-center justify-center border border-white/25 bg-black/75 text-white/85 backdrop-blur-sm transition-colors hover:border-[#f5a64a] hover:text-[#f5a64a]"
+          >
+            <RefreshCw
+              className={[
+                'h-3 w-3',
+                isCachingInProgress ? 'animate-spin text-[#f5a64a]' : '',
+              ].join(' ')}
+            />
+          </button>
+        )}
+      </div>
+    </>
+  );
 
   return (
     <div className="pointer-events-none fixed inset-0 z-30">
       {/* Quiet top-left Back link + compact SFX toggle */}
-      <div className="pointer-events-auto fixed left-6 top-6 flex items-center gap-4">
+      <div className="pointer-events-auto fixed left-6 top-6 z-[35] flex items-center gap-4">
         <button
           id="btn-inspect-back"
           type="button"
@@ -310,312 +480,492 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
         </button>
       </div>
 
-      {/* Right-Hand Column: Top-Right Title + Feathered Native Video Player + TV Episodes List */}
+      {/* Right-Hand Column: Full-height anti-clipping flex column */}
       {showRightColumn && (
         <div
           id="focus-right-column"
-          className="pointer-events-none fixed bottom-24 right-6 top-6 z-20 flex w-[360px] max-w-[39vw] flex-col items-end text-right sm:right-8 xl:w-[405px]"
+          style={{
+            position: 'fixed',
+            right: '3vw',
+            top: '24px',
+            bottom: '24px',
+            zIndex: 35,
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'space-between',
+            alignItems: 'flex-end',
+          }}
+          className="pointer-events-auto max-w-[94vw]"
         >
           {/* Top-Right Title & Metadata */}
-          <h2
-            id="focus-top-right-title"
-            className="font-display text-3xl font-semibold leading-[1.04] tracking-[0.01em] text-white/95 drop-shadow-[0_4px_16px_rgba(0,0,0,0.9)] sm:text-[38px]"
-          >
-            {entry.title}
-          </h2>
-          <div className="mt-1.5 flex flex-wrap items-center justify-end gap-2 font-mono text-[10px] uppercase tracking-[0.16em] text-white/50">
-            <span>{entry.year}</span>
-            {hasEpisodes ? (
-              <span>
-                · {seasons.length} {seasons.length === 1 ? 'SEASON' : 'SEASONS'}
-              </span>
-            ) : (
-              entry.runtime && <span>· {entry.runtime}</span>
-            )}
-            {entry.rating && <span>· {entry.rating}</span>}
-            {entry.imdbScore && (
-              <span className="inline-flex items-center gap-1 text-[#e6bd78]">
-                · <Star className="h-2.5 w-2.5 fill-[#d6a456] text-[#d6a456]" />
-                {entry.imdbScore}
-              </span>
-            )}
+          <div className="flex shrink-0 flex-col items-end text-right">
+            <h2
+              id="focus-top-right-title"
+              className="font-display text-3xl font-semibold leading-[1.04] tracking-[0.01em] text-white/95 drop-shadow-[0_4px_16px_rgba(0,0,0,0.9)] sm:text-[38px]"
+            >
+              {entry.title}
+            </h2>
+            <div className="mt-1.5 flex flex-wrap items-center justify-end gap-2 font-mono text-[10px] uppercase tracking-[0.16em] text-white/50">
+              <span>{entry.year}</span>
+              {hasEpisodes ? (
+                <span>
+                  · {seasons.length} {seasons.length === 1 ? 'SEASON' : 'SEASONS'}
+                </span>
+              ) : (
+                entry.runtime && <span>· {entry.runtime}</span>
+              )}
+              {entry.rating && <span>· {entry.rating}</span>}
+              {entry.imdbScore && (
+                <span className="inline-flex items-center gap-1 text-[#e6bd78]">
+                  · <Star className="h-2.5 w-2.5 fill-[#d6a456] text-[#d6a456]" />
+                  {entry.imdbScore}
+                </span>
+              )}
+            </div>
           </div>
 
-          {/* Feathered Preview Video (Native vhs-media:// MP4 with Ken Burns Caching Crossfade) */}
-          {showPreviewSlot && (
-            <div
-              id="focus-autoplay-player"
-              className={[
-                'group pointer-events-auto relative mt-4 shrink-0 overflow-hidden bg-black',
-                isVerticalPlayer
-                  ? 'aspect-[9/16] max-h-[42vh] w-[205px] xl:w-[225px]'
-                  : hasEpisodes
-                    ? 'aspect-video max-h-[29vh] w-full'
-                    : 'aspect-video max-h-[40vh] w-full',
-              ].join(' ')}
-              style={FEATHERED_MASK_STYLE}
-            >
-              {/* Soft Ken Burns album still loop shown while yt-dlp caches the MP4 */}
-              {(showKenBurns || (Boolean(nativeVideoUrl) && !videoReady)) && (
-                <div
-                  className={[
-                    'absolute inset-0 overflow-hidden bg-black transition-opacity duration-700',
-                    videoReady ? 'pointer-events-none opacity-0' : 'opacity-100',
-                  ].join(' ')}
-                >
-                  <img
-                    key={`${entry.id}-kb-${kenBurnsIdx}`}
-                    src={album[kenBurnsIdx % album.length]?.url}
-                    alt={entry.title}
-                    className="ken-burns-loop h-full w-full object-cover opacity-80"
-                  />
-                  {isCachingInProgress && (
-                    <div className="pointer-events-none absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center gap-2 border border-white/15 bg-black/55 px-3 py-1.5 backdrop-blur-md">
-                      <RefreshCw className="h-3 w-3 animate-spin text-[#f5a64a]" />
-                      <span className="font-mono text-[9px] uppercase tracking-[0.16em] text-white/85">
-                        Caching trailer...
-                      </span>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Native local <video> (instant Range seeking & looping via vhs-media://) */}
-              {nativeVideoUrl && (
-                <video
-                  ref={videoRef}
-                  key={nativeVideoUrl}
-                  src={nativeVideoUrl}
-                  autoPlay
-                  loop
-                  playsInline
-                  preload="auto"
-                  muted={videoMuted}
-                  onLoadedMetadata={(e) => {
-                    const v = e.currentTarget;
-                    if (v.videoWidth > 0 && v.videoHeight > 0) {
-                      setVideoAspect(v.videoWidth / v.videoHeight);
-                    }
-                  }}
-                  onCanPlay={() => setVideoReady(true)}
-                  className={[
-                    'h-full w-full bg-transparent object-cover transition-opacity duration-700',
-                    videoReady ? 'opacity-100' : 'opacity-0',
-                  ].join(' ')}
-                />
-              )}
-
-              {/* Browser-preview iframe fallback when running outside Electron without local MP4 */}
-              {showIframeFallback && (
-                <iframe
-                  key={trailerInfo.src}
-                  src={trailerInfo.src}
-                  title={`${entry.title} Trailer`}
-                  className="h-full w-full border-0 bg-transparent"
-                  allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
-                  allowFullScreen
-                />
-              )}
-
-              {/* Soft radial OLED black vignette dissolving all edges seamlessly into #000000 */}
+          {hasEpisodes && activeSeason ? (
+            /* ================= TV SERIES MODE (ANTI-CLIPPING FLEX LAYOUT) ================= */
+            <>
               <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0"
-                style={{
-                  background:
-                    'radial-gradient(ellipse at center, transparent 48%, rgba(0,0,0,0.62) 79%, #000000 100%)',
-                }}
-              />
-
-              {/* Hover-only Mute/Unmute & Re-fetch Trailer controls */}
-              <div className="pointer-events-auto absolute bottom-5 right-6 z-10 flex items-center gap-1.5 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
-                {nativeVideoUrl && (
-                  <button
-                    id="btn-video-mute"
-                    type="button"
-                    onClick={() => setVideoMuted((m) => !m)}
-                    title={videoMuted ? 'Unmute trailer' : 'Mute trailer'}
-                    className="flex h-7 w-7 items-center justify-center border border-white/25 bg-black/75 text-white/85 backdrop-blur-sm transition-colors hover:border-[#f5a64a] hover:text-white"
-                  >
-                    {videoMuted ? (
-                      <VolumeX className="h-3.5 w-3.5" />
-                    ) : (
-                      <Volume2 className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-                )}
-                {hasRemoteTrailer && isElectron && (
-                  <button
-                    id="btn-video-refetch"
-                    type="button"
-                    onClick={() => onRefetchTrailer(entry.id, entry.trailerUrl!.trim())}
-                    title="Re-fetch trailer via yt-dlp"
-                    className="flex h-7 w-7 items-center justify-center border border-white/25 bg-black/75 text-white/85 backdrop-blur-sm transition-colors hover:border-[#f5a64a] hover:text-[#f5a64a]"
-                  >
-                    <RefreshCw
-                      className={[
-                        'h-3 w-3',
-                        isCachingInProgress ? 'animate-spin text-[#f5a64a]' : '',
-                      ].join(' ')}
-                    />
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* TV Series Episodes List (Seamless on #000000 — Shown Only When Entry Has Episodes) */}
-          {hasEpisodes && activeSeason && (
-            <div
-              id="focus-episodes-panel"
-              data-scroll-isolated="true"
-              onWheel={(e) => e.stopPropagation()}
-              className="pointer-events-auto mt-5 flex min-h-0 w-full flex-1 flex-col text-left"
-            >
-              {/* Season Tab Bar */}
-              <div className="flex shrink-0 items-center justify-between border-b border-white/10 pb-0">
-                <div className="flex items-center gap-4">
-                  {seasons.map((s) => {
-                    const isActiveSeason = s.seasonNumber === activeSeason.seasonNumber;
-                    return (
-                      <button
-                        key={s.seasonNumber}
-                        type="button"
-                        onClick={() => {
-                          setSelectedSeasonNum(s.seasonNumber);
-                          const first = s.episodes[0];
-                          if (first) {
-                            setSelectedEpNum(first.episodeNumber);
-                            onSelectEpisode(
-                              entry.id,
-                              formatEpisodeCode(s.seasonNumber, first.episodeNumber)
-                            );
-                          }
-                        }}
-                        className={[
-                          'pb-2 font-mono text-[11px] uppercase tracking-[0.14em] transition-colors',
-                          isActiveSeason
-                            ? 'border-b-2 border-[#f5a64a] font-semibold text-[#f5a64a]'
-                            : 'border-b-2 border-transparent text-white/45 hover:text-white/85',
-                        ].join(' ')}
-                      >
-                        S{String(s.seasonNumber).padStart(2, '0')}
-                      </button>
-                    );
-                  })}
-                </div>
-                <span className="pb-2 font-mono text-[9px] uppercase tracking-[0.16em] text-white/40">
-                  {activeSeason.episodes.length}{' '}
-                  {activeSeason.episodes.length === 1 ? 'EPISODE' : 'EPISODES'}
-                </span>
-              </div>
-
-              {/* Scrollable Episode Rows with Bottom Fade Dissolve */}
-              <div
-                className="episodes-scroll min-h-0 flex-1 overflow-y-auto pb-8 pt-1.5"
-                style={EPISODES_BOTTOM_FADE_STYLE}
+                style={{ width: 'clamp(380px, 40vw, 660px)' }}
+                className="my-2 flex min-h-0 max-w-full flex-1 flex-col items-end justify-start"
               >
-                {activeSeason.episodes.map((ep, idx) => {
-                  const isActiveEp =
-                    activeEpisode?.episodeNumber === ep.episodeNumber &&
-                    activeSeason.seasonNumber === selectedSeasonNum;
-                  const thumbSrc =
-                    ep.thumbnail || album[idx % album.length]?.url || undefined;
-                  return (
-                    <div
-                      key={`${activeSeason.seasonNumber}-${ep.episodeNumber}-${ep.title}`}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => handleEpisodePick(activeSeason.seasonNumber, ep, false)}
-                      onDoubleClick={() => handleEpisodePick(activeSeason.seasonNumber, ep, true)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          handleEpisodePick(activeSeason.seasonNumber, ep, e.key === 'Enter');
-                        }
-                      }}
-                      className={[
-                        'group relative flex cursor-pointer items-center gap-3 border-b border-white/[0.08] px-2.5 py-2 transition-colors',
-                        isActiveEp
-                          ? 'border-l-2 border-l-[#f5a64a] bg-[#f5a64a]/[0.09] shadow-[inset_4px_0_14px_rgba(245,166,74,0.22)]'
-                          : 'border-l-2 border-l-transparent hover:bg-white/[0.035]',
-                      ].join(' ')}
-                    >
-                      {/* Compact 16:9 dark thumbnail */}
-                      <div className="relative h-8 w-14 shrink-0 overflow-hidden bg-[#101010]">
-                        {thumbSrc && (
-                          <img
-                            src={thumbSrc}
-                            alt={ep.title}
-                            className="h-full w-full object-cover opacity-80 transition-opacity group-hover:opacity-100"
+                {/* Compact Feathered Preview Video */}
+                {showPreviewSlot && (
+                  <div
+                    id="focus-autoplay-player"
+                    className={[
+                      'group pointer-events-auto relative shrink-0 overflow-hidden bg-black',
+                      isVerticalPlayer ? '' : 'w-full',
+                    ].join(' ')}
+                    style={{
+                      ...(isVerticalPlayer
+                        ? { height: 'min(27vh, 240px)', aspectRatio: '9 / 16' }
+                        : { maxHeight: '27vh', aspectRatio: '16 / 9' }),
+                      ...FEATHERED_MASK_STYLE,
+                    }}
+                  >
+                    {renderVideoInner()}
+                  </div>
+                )}
+
+                {/* Scrollable & Clickable Episodes List */}
+                <div
+                  id="focus-episodes-panel"
+                  data-scroll-isolated="true"
+                  onWheel={stopBubble}
+                  onPointerDown={stopBubble}
+                  onMouseDown={stopBubble}
+                  onClick={stopBubble}
+                  className="pointer-events-auto mt-3 flex min-h-0 max-h-[36vh] w-full flex-1 flex-col text-left"
+                >
+                  {/* Season Tab Bar */}
+                  <div className="pointer-events-auto flex shrink-0 items-center justify-between gap-3 border-b border-white/10">
+                    <div className="flex items-center gap-4 overflow-x-auto">
+                      {seasons.map((s) => {
+                        const isActiveSeason = s.seasonNumber === activeSeason.seasonNumber;
+                        return (
+                          <button
+                            key={s.seasonNumber}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              playShelfTick();
+                              setSelectedSeasonNum(s.seasonNumber);
+                              const first = s.episodes[0];
+                              if (first) {
+                                setSelectedEpNum(first.episodeNumber);
+                                onSelectEpisode(
+                                  entry.id,
+                                  formatEpisodeCode(s.seasonNumber, first.episodeNumber)
+                                );
+                              }
+                            }}
+                            className={[
+                              'pointer-events-auto shrink-0 cursor-pointer pb-2 font-mono text-[11px] uppercase tracking-[0.14em] transition-colors',
+                              isActiveSeason
+                                ? 'border-b-2 border-[#f5a64a] font-semibold text-[#f5a64a]'
+                                : 'border-b-2 border-transparent text-white/45 hover:text-white/85',
+                            ].join(' ')}
+                          >
+                            S{String(s.seasonNumber).padStart(2, '0')}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2 pb-2">
+                      <span className="font-mono text-[9px] uppercase tracking-[0.16em] text-white/45">
+                        {activeSeason.episodes.length}{' '}
+                        {activeSeason.episodes.length === 1 ? 'EPISODE' : 'EPISODES'}
+                      </span>
+                      {onSyncEpisodes && (
+                        <button
+                          id="btn-sync-episodes"
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            playShelfTick();
+                            onSyncEpisodes();
+                          }}
+                          title="Refresh & verify episode files on disk"
+                          className="pointer-events-auto text-white/40 transition-colors hover:text-[#f5a64a]"
+                        >
+                          <RefreshCw
+                            className={[
+                              'h-3 w-3',
+                              syncingEpisodes ? 'animate-spin text-[#f5a64a]' : '',
+                            ].join(' ')}
                           />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Scrollable Episode Rows */}
+                  <div
+                    onWheel={stopBubble}
+                    onPointerDown={stopBubble}
+                    onMouseDown={stopBubble}
+                    onClick={stopBubble}
+                    className="episodes-scroll pointer-events-auto min-h-0 flex-1 pb-7 pt-1"
+                    style={EPISODES_BOTTOM_FADE_STYLE}
+                  >
+                    {activeSeason.episodes.map((ep, idx) => {
+                      const code = formatEpisodeCode(activeSeason.seasonNumber, ep.episodeNumber);
+                      const isActiveEp =
+                        activeEpisode?.episodeNumber === ep.episodeNumber &&
+                        activeSeason.seasonNumber === selectedSeasonNum;
+                      const watched = isEpisodeWatched(entry, activeSeason.seasonNumber, ep);
+                      const thumbSrc =
+                        ep.thumbnail || album[idx % album.length]?.url || undefined;
+
+                      const leftBorderStyle = isActiveEp
+                        ? 'border-l-2 border-l-[#f5a64a] bg-[#f5a64a]/[0.09] shadow-[inset_4px_0_14px_rgba(245,166,74,0.22)]'
+                        : watched
+                          ? 'border-l-2 border-l-[rgba(110,210,160,0.75)] hover:bg-white/[0.035]'
+                          : 'border-l-2 border-l-transparent hover:bg-white/[0.035]';
+
+                      return (
+                        <div
+                          key={`${activeSeason.seasonNumber}-${ep.episodeNumber}-${ep.localPath || ep.title}`}
+                          ref={(el) => {
+                            if (el) episodeRowRefs.current.set(code, el);
+                            else episodeRowRefs.current.delete(code);
+                          }}
+                          role="button"
+                          tabIndex={0}
+                          onPointerDown={stopBubble}
+                          onMouseDown={stopBubble}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleEpisodePick(activeSeason.seasonNumber, ep, false);
+                          }}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            handleEpisodePick(activeSeason.seasonNumber, ep, true);
+                          }}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            playShelfTick();
+                            onToggleWatchedEpisode(
+                              entry.id,
+                              activeSeason.seasonNumber,
+                              ep,
+                              !watched
+                            );
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              handleEpisodePick(activeSeason.seasonNumber, ep, e.key === 'Enter');
+                            }
+                          }}
+                          title="Click to select · Double-click to play · Right-click to toggle watched"
+                          className={[
+                            'group pointer-events-auto relative flex cursor-pointer items-center gap-2.5 border-b border-white/[0.08] px-2.5 py-2 transition-colors',
+                            leftBorderStyle,
+                          ].join(' ')}
+                        >
+                          {/* Compact 16:9 dark thumbnail + watched progress bar */}
+                          <div className="relative h-8 w-14 shrink-0 overflow-hidden bg-[#101010]">
+                            {thumbSrc && (
+                              <img
+                                src={thumbSrc}
+                                alt={ep.title}
+                                className={[
+                                  'h-full w-full object-cover transition-opacity',
+                                  isActiveEp
+                                    ? 'opacity-100'
+                                    : watched
+                                      ? 'opacity-[0.62] group-hover:opacity-100'
+                                      : 'opacity-85 group-hover:opacity-100',
+                                ].join(' ')}
+                              />
+                            )}
+                            {watched && (
+                              <span
+                                aria-hidden="true"
+                                className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-[#6ed2a0]/85"
+                              />
+                            )}
+                          </div>
+
+                          {/* Episode Code */}
+                          <span
+                            className={[
+                              'shrink-0 font-mono text-[10px] tracking-[0.08em]',
+                              isActiveEp
+                                ? 'font-semibold text-[#f5a64a]'
+                                : watched
+                                  ? 'text-[#6ed2a0]/85'
+                                  : 'text-white/45',
+                            ].join(' ')}
+                          >
+                            E{String(ep.episodeNumber).padStart(2, '0')}
+                          </span>
+
+                          {/* Episode Title */}
+                          <span
+                            className={[
+                              'min-w-0 flex-1 truncate font-mono text-[11px] transition-opacity',
+                              isActiveEp
+                                ? 'text-white/95 opacity-100'
+                                : watched
+                                  ? 'text-white opacity-[0.62] group-hover:opacity-100'
+                                  : 'text-white/70 group-hover:text-white/95',
+                            ].join(' ')}
+                          >
+                            {ep.title}
+                          </span>
+
+                          {/* Persistent Watched Pill */}
+                          {watched && (
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#6ed2a0]/35 bg-[#6ed2a0]/10 px-1.5 py-0.5 font-mono text-[8px] uppercase tracking-[0.1em] text-[#6ed2a0]">
+                              <Check className="h-2.5 w-2.5" />
+                              WATCHED
+                            </span>
+                          )}
+
+                          {/* Hover-Only Watch Toggle Button */}
+                          <button
+                            type="button"
+                            onPointerDown={stopBubble}
+                            onMouseDown={stopBubble}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              playShelfTick();
+                              onToggleWatchedEpisode(
+                                entry.id,
+                                activeSeason.seasonNumber,
+                                ep,
+                                !watched
+                              );
+                            }}
+                            title={watched ? 'Mark as unwatched' : 'Mark as watched'}
+                            aria-label={watched ? 'Mark as unwatched' : 'Mark as watched'}
+                            className={[
+                              'pointer-events-auto flex h-5 w-5 shrink-0 items-center justify-center rounded-sm border transition-opacity opacity-0 group-hover:opacity-100',
+                              watched
+                                ? 'border-[#6ed2a0]/60 bg-[#6ed2a0]/15 text-[#6ed2a0] hover:bg-[#6ed2a0]/30'
+                                : 'border-white/20 text-white/55 hover:border-[#6ed2a0]/70 hover:text-[#6ed2a0]',
+                            ].join(' ')}
+                          >
+                            <Check className="h-3 w-3" />
+                          </button>
+
+                          {/* Right-aligned Runtime */}
+                          {ep.runtime && (
+                            <span className="shrink-0 font-mono text-[9px] uppercase tracking-[0.08em] text-white/40">
+                              {ep.runtime}
+                            </span>
+                          )}
+
+                          {/* Amber Play Indicator (instant launch on click) */}
+                          <button
+                            type="button"
+                            onPointerDown={stopBubble}
+                            onMouseDown={stopBubble}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleEpisodePick(activeSeason.seasonNumber, ep, true);
+                            }}
+                            title={`Play ${code} in VCR`}
+                            className={[
+                              'pointer-events-auto flex h-5 w-5 shrink-0 items-center justify-center transition-opacity',
+                              isActiveEp
+                                ? 'text-[#f5a64a] opacity-100'
+                                : 'text-white/50 opacity-0 hover:text-[#f5a64a] group-hover:opacity-100',
+                            ].join(' ')}
+                          >
+                            <Play className="h-2.5 w-2.5 fill-current" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Compact Bottom Logo Decal with >=16px clearance */}
+              <div className="pointer-events-auto flex shrink-0 flex-col items-end pb-4 text-right">
+                <button
+                  id="btn-focus-logo-decal"
+                  type="button"
+                  onClick={() => {
+                    setTrailerActive(false);
+                    onToggleInfo();
+                  }}
+                  className="group flex flex-col items-end focus:outline-none"
+                  title="Click logo for summary, album & trailer"
+                >
+                  {showDecalImage ? (
+                    <img
+                      src={entry.logoDecalUrl}
+                      alt={entry.title}
+                      onError={() => setLogoFailed(true)}
+                      className="w-auto object-contain opacity-90 transition-all duration-200 group-hover:scale-[1.04] group-hover:opacity-100"
+                      style={{
+                        maxWidth: 'clamp(180px, 18vw, 280px)',
+                        maxHeight: '54px',
+                        filter: 'drop-shadow(0 4px 12px rgba(0,0,0,0.85))',
+                      }}
+                    />
+                  ) : (
+                    <span
+                      className="text-[9px] font-medium uppercase tracking-[0.22em] transition-opacity group-hover:opacity-100"
+                      style={{ color: entry.palette.accent || '#d9483b' }}
+                    >
+                      Summary & Album
+                    </span>
+                  )}
+                  <div className="mt-1 flex items-center gap-2 font-mono text-[9px] uppercase tracking-[0.18em] text-white/45 transition-colors group-hover:text-white/85">
+                    {entry.imdbScore && (
+                      <span className="inline-flex items-center gap-1 text-white/75">
+                        <Star className="h-2.5 w-2.5 fill-[#d6a456] text-[#d6a456]" />
+                        {entry.imdbScore}
+                      </span>
+                    )}
+                    <span>OPEN SUMMARY</span>
+                  </div>
+                </button>
+              </div>
+            </>
+          ) : (
+            /* ================= MOVIE MODE (PROMINENT VIDEO + CENTERED LOGO UNDERNEATH) ================= */
+            <>
+              <div
+                style={{ width: 'clamp(460px, 46vw, 820px)' }}
+                className="my-auto flex max-w-full flex-col items-center pb-4"
+              >
+                {showPreviewSlot && (
+                  <div
+                    id="focus-autoplay-player"
+                    className="group pointer-events-auto relative shrink-0 overflow-hidden bg-black"
+                    style={
+                      isVerticalPlayer
+                        ? {
+                            height: 'min(48vh, 460px)',
+                            aspectRatio: '9 / 16',
+                            ...FEATHERED_MASK_STYLE,
+                          }
+                        : {
+                            width: 'min(clamp(460px, 46vw, 820px), calc(46vh * 16 / 9))',
+                            aspectRatio: '16 / 9',
+                            ...FEATHERED_MASK_STYLE,
+                          }
+                    }
+                  >
+                    {renderVideoInner()}
+                  </div>
+                )}
+
+                {/* Prominent Logo Decal Centered Directly Underneath Video */}
+                <div className="pointer-events-auto mt-3.5 flex flex-col items-center text-center">
+                  <button
+                    id="btn-focus-logo-decal"
+                    type="button"
+                    onClick={() => {
+                      setTrailerActive(false);
+                      onToggleInfo();
+                    }}
+                    className="group flex flex-col items-center focus:outline-none"
+                    title="Click logo for summary, album & trailer"
+                  >
+                    {showDecalImage ? (
+                      <img
+                        src={entry.logoDecalUrl}
+                        alt={entry.title}
+                        onError={() => setLogoFailed(true)}
+                        className="w-auto object-contain opacity-95 transition-all duration-200 group-hover:scale-[1.04] group-hover:opacity-100"
+                        style={{
+                          maxWidth: 'clamp(280px, 28vw, 440px)',
+                          maxHeight: '115px',
+                          filter: 'drop-shadow(0 6px 18px rgba(0,0,0,0.9))',
+                        }}
+                      />
+                    ) : (
+                      <div className="flex flex-col items-center">
+                        <span
+                          className="font-display text-3xl font-semibold tracking-[0.04em] text-white/95 transition-opacity group-hover:opacity-85 sm:text-4xl"
+                          style={{ maxWidth: 'clamp(280px, 28vw, 440px)' }}
+                        >
+                          {entry.title}
+                        </span>
+                        {entry.subtitle && (
+                          <span
+                            className="mt-1 text-[10px] font-medium uppercase tracking-[0.2em] opacity-85"
+                            style={{ color: entry.palette.accent || '#d96c2b' }}
+                          >
+                            {entry.subtitle}
+                          </span>
                         )}
                       </div>
-
-                      {/* Episode Code */}
-                      <span
-                        className={[
-                          'shrink-0 font-mono text-[10px] tracking-[0.08em]',
-                          isActiveEp ? 'font-semibold text-[#f5a64a]' : 'text-white/45',
-                        ].join(' ')}
-                      >
-                        E{String(ep.episodeNumber).padStart(2, '0')}
-                      </span>
-
-                      {/* Episode Title */}
-                      <span
-                        className={[
-                          'min-w-0 flex-1 truncate font-mono text-[11px]',
-                          isActiveEp ? 'text-white/95' : 'text-white/65 group-hover:text-white/90',
-                        ].join(' ')}
-                      >
-                        {ep.title}
-                      </span>
-
-                      {/* Right-aligned Runtime */}
-                      {ep.runtime && (
-                        <span className="shrink-0 font-mono text-[9px] uppercase tracking-[0.08em] text-white/40">
-                          {ep.runtime}
+                    )}
+                    <div className="mt-1.5 flex items-center justify-center gap-2 font-mono text-[9px] uppercase tracking-[0.18em] text-white/45 transition-colors group-hover:text-white/85">
+                      {entry.imdbScore && (
+                        <span className="inline-flex items-center gap-1 text-white/75">
+                          <Star className="h-2.5 w-2.5 fill-[#d6a456] text-[#d6a456]" />
+                          {entry.imdbScore}
                         </span>
                       )}
-
-                      {/* Amber Play Indicator (instant launch on click) */}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleEpisodePick(activeSeason.seasonNumber, ep, true);
-                        }}
-                        title={`Play ${formatEpisodeCode(activeSeason.seasonNumber, ep.episodeNumber)} in VCR`}
-                        className={[
-                          'flex h-5 w-5 shrink-0 items-center justify-center transition-opacity',
-                          isActiveEp
-                            ? 'text-[#f5a64a] opacity-100'
-                            : 'text-white/50 opacity-0 hover:text-[#f5a64a] group-hover:opacity-100',
-                        ].join(' ')}
-                      >
-                        <Play className="h-2.5 w-2.5 fill-current" />
-                      </button>
+                      <span>OPEN SUMMARY</span>
                     </div>
-                  );
-                })}
+                  </button>
+                </div>
               </div>
-            </div>
+
+              {/* Flex balancer so middle stack stays vertically poised without touching edges */}
+              <div className="h-2 shrink-0" aria-hidden="true" />
+            </>
           )}
         </div>
       )}
 
-      {/* Minimalist Bottom-Center Play / Eject VCR Button (dynamic episode code for series) */}
+      {/* Pinned Bottom-Center Play / Eject VCR Button (never clipped on any viewport) */}
       {!zoomZone && (
-        <div className="pointer-events-auto fixed bottom-6 left-1/2 -translate-x-1/2">
+        <div
+          style={{
+            position: 'fixed',
+            bottom: '22px',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 40,
+          }}
+          className="pointer-events-auto"
+        >
           {!isVcrActive ? (
             <button
               id="btn-focus-play-vcr"
               type="button"
               onClick={() =>
                 onPlayVcr(
-                  activeEpisodeCode && activeEpisode
+                  activeEpisodeCode && activeEpisode && activeSeason
                     ? {
+                        seasonNumber: activeSeason.seasonNumber,
+                        episode: activeEpisode,
                         code: activeEpisodeCode,
                         localPath: activeEpisode.localPath,
                         title: activeEpisode.title,
@@ -623,7 +973,7 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
                     : undefined
                 )
               }
-              className="group flex items-center gap-2.5 border border-[#ffca7a]/70 bg-[#120b05]/90 px-6 py-2 text-[10px] font-semibold uppercase tracking-[0.24em] text-[#fff2d6] shadow-[0_0_24px_rgba(255,168,66,0.34),inset_0_0_12px_rgba(255,168,66,0.12)] backdrop-blur-md transition-all hover:border-[#ffdca0] hover:bg-[#ffcf84] hover:text-black hover:shadow-[0_0_32px_rgba(255,180,82,0.58)]"
+              className="group flex items-center gap-2.5 whitespace-nowrap border border-[#ffca7a]/70 bg-[#120b05]/92 px-6 py-2 text-[10px] font-semibold uppercase tracking-[0.24em] text-[#fff2d6] shadow-[0_0_24px_rgba(255,168,66,0.34),inset_0_0_12px_rgba(255,168,66,0.12)] backdrop-blur-md transition-all hover:border-[#ffdca0] hover:bg-[#ffcf84] hover:text-black hover:shadow-[0_0_32px_rgba(255,180,82,0.58)]"
             >
               <Play className="h-3 w-3 fill-current" />
               <span>
@@ -636,7 +986,7 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
               type="button"
               onClick={onEjectVcr}
               disabled={vcrPhase !== 'playing'}
-              className="flex items-center gap-2.5 border border-[#56ffa8]/65 bg-[#06120c]/92 px-6 py-2 text-[10px] font-semibold uppercase tracking-[0.24em] text-[#66ffb2] shadow-[0_0_22px_rgba(62,255,156,0.28),inset_0_0_12px_rgba(62,255,156,0.12)] backdrop-blur-md transition-all hover:border-[#66ffb2] hover:bg-[#56ffa8] hover:text-black disabled:opacity-60"
+              className="flex items-center gap-2.5 whitespace-nowrap border border-[#56ffa8]/65 bg-[#06120c]/92 px-6 py-2 text-[10px] font-semibold uppercase tracking-[0.24em] text-[#66ffb2] shadow-[0_0_22px_rgba(62,255,156,0.28),inset_0_0_12px_rgba(62,255,156,0.12)] backdrop-blur-md transition-all hover:border-[#66ffb2] hover:bg-[#56ffa8] hover:text-black disabled:opacity-60"
             >
               <Square className="h-2.5 w-2.5 fill-current" />
               <span>{vcrPhase === 'playing' ? 'Eject Tape' : 'Inserting…'}</span>
@@ -645,14 +995,9 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
         </div>
       )}
 
-      {/* Corner Clickable Logo Decal (keeps focused VHS unobstructed!) */}
-      {!zoomZone && (
-        <div
-          className={[
-            'pointer-events-auto fixed bottom-6 right-6 flex max-w-[260px] flex-col items-end text-right transition-all duration-300 sm:right-8',
-            infoOpen ? 'pointer-events-none scale-95 opacity-0' : 'scale-100 opacity-100',
-          ].join(' ')}
-        >
+      {/* Corner Clickable Logo Decal shown only when VCR is active (right column hidden) */}
+      {!zoomZone && !showRightColumn && !infoOpen && (
+        <div className="pointer-events-auto fixed bottom-6 right-6 z-[35] flex max-w-[260px] flex-col items-end text-right sm:right-8">
           <button
             id="btn-focus-logo-decal"
             type="button"
@@ -663,10 +1008,11 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
             className="group flex flex-col items-end focus:outline-none"
             title="Click logo for summary, album & trailer"
           >
-            {entry.logoDecalUrl ? (
+            {showDecalImage ? (
               <img
                 src={entry.logoDecalUrl}
                 alt={entry.title}
+                onError={() => setLogoFailed(true)}
                 className="max-h-14 max-w-[220px] object-contain opacity-90 transition-all duration-200 group-hover:scale-[1.04] group-hover:opacity-100"
               />
             ) : (
