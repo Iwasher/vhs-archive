@@ -10,6 +10,7 @@ import type {
   VhsTextures,
 } from '../types/vhs';
 import { DEFAULT_SETTINGS } from '../data/sampleLibrary';
+import { sortEntriesByYear } from './sortEntries';
 
 export interface ZipManifestAssetMap {
   frontCover?: string;
@@ -389,7 +390,7 @@ export async function importZipPack(
       database: {
         version: currentDb.version || 2,
         settings: nextSettings,
-        entries: nextEntries,
+        entries: sortEntriesByYear(nextEntries),
       },
     };
   } catch (err) {

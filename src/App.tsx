@@ -16,6 +16,17 @@ import {
   showInFolder,
 } from './utils/storageBridge';
 import { importZipPack } from './utils/zipPack';
+import { sortEntriesByYear } from './utils/sortEntries';
+import {
+  isSoundMuted,
+  playCassetteClack,
+  playExitFocus,
+  playShelfTick,
+  playSlipcaseOpen,
+  playVcrLoad,
+  primeSoundEngine,
+  toggleSoundMuted,
+} from './utils/soundFx';
 import { invalidateEntryTextures } from './utils/textureCache';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Header } from './components/ui/Header';
@@ -37,7 +48,10 @@ const ArchiveApp: React.FC = () => {
   const [hydrated, setHydrated] = useState(false);
 
   const [activeCategory, setActiveCategory] = useState<string>('ALL');
-  const [activeIndex, setActiveIndex] = useState<number>(3);
+  const [activeIndex, setActiveIndex] = useState<number>(0);
+
+  // Sound FX state (Web Audio API, persisted in localStorage)
+  const [soundMuted, setSoundMuted] = useState<boolean>(() => isSoundMuted());
 
   // Focus Mode state
   const [focusedId, setFocusedId] = useState<string | null>(null);
@@ -68,46 +82,53 @@ const ArchiveApp: React.FC = () => {
     }, 3600);
   }, []);
 
+  // Lazily prime Web Audio API on first user gesture
+  useEffect(() => {
+    const unlock = () => {
+      primeSoundEngine();
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock);
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
+
   useEffect(() => {
     void loadDatabase().then((loaded) => {
       const mergedSettings: ArchiveSettings = {
         ...createInitialDatabase().settings,
         ...loaded.settings,
         shelfViewMode: 'shelf',
+        enableParallax: false,
       };
-      setDb({ ...loaded, settings: mergedSettings });
-      const heroIdx = loaded.entries.findIndex((e) => e.id === 'vhs-throne-of-blood-1957');
+      const sortedEntries = sortEntriesByYear(loaded.entries);
+      setDb({ ...loaded, settings: mergedSettings, entries: sortedEntries });
+      const heroIdx = sortedEntries.findIndex((e) => e.id === 'vhs-throne-of-blood-1957');
       if (heroIdx >= 0) setActiveIndex(heroIdx);
-      else setActiveIndex(Math.floor(loaded.entries.length / 2));
+      else setActiveIndex(0);
       setHydrated(true);
     });
     return () => clearVcrTimers();
   }, [clearVcrTimers]);
 
   const persistDb = useCallback(async (next: ArchiveDatabase) => {
-    setDb(next);
-    await saveDatabase(next);
+    const sortedNext: ArchiveDatabase = {
+      ...next,
+      entries: sortEntriesByYear(next.entries),
+    };
+    setDb(sortedNext);
+    await saveDatabase(sortedNext);
   }, []);
 
-  const [parallaxIntensity, setParallaxIntensity] = useState<number>(() => {
-    try {
-      const saved = localStorage.getItem('vhs_archive_parallax_intensity');
-      if (saved === null) return 0.38;
-      const parsed = Number(saved);
-      return Number.isFinite(parsed) ? Math.max(0, Math.min(1, parsed)) : 0.38;
-    } catch {
-      return 0.38;
-    }
-  });
-
-  const handleChangeParallaxIntensity = useCallback((val: number) => {
-    const clamped = Math.max(0, Math.min(1, val));
-    setParallaxIntensity(clamped);
-    try {
-      localStorage.setItem('vhs_archive_parallax_intensity', String(clamped));
-    } catch {
-      // Ignore storage restrictions
-    }
+  const handleToggleMute = useCallback(() => {
+    primeSoundEngine();
+    const nextMuted = toggleSoundMuted();
+    setSoundMuted(nextMuted);
+    if (!nextMuted) playShelfTick();
   }, []);
 
   const filteredEntries = useMemo(() => {
@@ -127,13 +148,14 @@ const ArchiveApp: React.FC = () => {
 
   const handleSelectCategory = (cat: string) => {
     setActiveCategory(cat);
-    const list = cat === 'ALL' ? db.entries : db.entries.filter((e) => e.category === cat);
-    setActiveIndex(list.length > 2 ? Math.floor(list.length / 2) : 0);
+    setActiveIndex(0);
+    playShelfTick();
   };
 
   const enterFocus = useCallback(
     (entry: VhsEntry) => {
       clearVcrTimers();
+      playSlipcaseOpen();
       setFocusedId(entry.id);
       setFocusStep(0);
       setZoomZone(null);
@@ -145,6 +167,7 @@ const ArchiveApp: React.FC = () => {
 
   const exitFocus = useCallback(() => {
     clearVcrTimers();
+    playExitFocus();
     setFocusedId(null);
     setFocusStep(0);
     setZoomZone(null);
@@ -156,6 +179,7 @@ const ArchiveApp: React.FC = () => {
   const handlePlayInVcr = useCallback(() => {
     if (!focusedEntry || vcrPhase !== 'idle') return;
     clearVcrTimers();
+    playVcrLoad();
     setInfoOpen(false);
     setZoomZone(null);
     setFocusStep(1);
@@ -188,6 +212,7 @@ const ArchiveApp: React.FC = () => {
 
   const handleEjectVcr = useCallback(() => {
     clearVcrTimers();
+    playCassetteClack();
     setVcrPhase('align');
     const t1 = window.setTimeout(() => setVcrPhase('eject'), 520);
     const t2 = window.setTimeout(() => {
@@ -204,7 +229,11 @@ const ArchiveApp: React.FC = () => {
       return;
     }
     setFocusStep((step) => {
-      if (step === 0) return 1;
+      if (step === 0) {
+        playSlipcaseOpen();
+        return 1;
+      }
+      playCassetteClack();
       if (step === 1) return 2;
       return 1;
     });
@@ -217,7 +246,11 @@ const ArchiveApp: React.FC = () => {
       return;
     }
     setFocusStep((step) => {
-      if (step === 0) return 1;
+      if (step === 0) {
+        playSlipcaseOpen();
+        return 1;
+      }
+      playCassetteClack();
       if (step === 1) return 2;
       return 1;
     });
@@ -225,6 +258,7 @@ const ArchiveApp: React.FC = () => {
 
   const handleTextZoneClick = useCallback((zone: TextZoomZone) => {
     setInfoOpen(false);
+    playShelfTick();
     setZoomZone((prev) => (prev === zone ? null : zone));
   }, []);
 
@@ -241,8 +275,10 @@ const ArchiveApp: React.FC = () => {
     } else if (zoomZone) {
       setZoomZone(null);
     } else if (focusStep === 2) {
+      playCassetteClack();
       setFocusStep(1);
     } else if (focusStep === 1) {
+      playExitFocus();
       setFocusStep(0);
     } else if (focusedId) {
       exitFocus();
@@ -266,9 +302,17 @@ const ArchiveApp: React.FC = () => {
       }
 
       if (e.key === 'ArrowLeft') {
-        setActiveIndex((idx) => Math.max(0, idx - 1));
+        setActiveIndex((idx) => {
+          const next = Math.max(0, idx - 1);
+          if (next !== idx) playShelfTick();
+          return next;
+        });
       } else if (e.key === 'ArrowRight') {
-        setActiveIndex((idx) => Math.min(Math.max(0, filteredEntries.length - 1), idx + 1));
+        setActiveIndex((idx) => {
+          const next = Math.min(Math.max(0, filteredEntries.length - 1), idx + 1);
+          if (next !== idx) playShelfTick();
+          return next;
+        });
       } else if ((e.key === 'Enter' || e.key === ' ') && activeEntry) {
         e.preventDefault();
         enterFocus(activeEntry);
@@ -290,16 +334,18 @@ const ArchiveApp: React.FC = () => {
   const handleSaveEntry = (entry: VhsEntry) => {
     invalidateEntryTextures(entry.id);
     const exists = db.entries.some((e) => e.id === entry.id);
-    const entries = exists
+    const rawEntries = exists
       ? db.entries.map((e) => (e.id === entry.id ? entry : e))
       : [...db.entries, entry];
-    void persistDb({ ...db, entries });
+    const sorted = sortEntriesByYear(rawEntries);
+    void persistDb({ ...db, entries: sorted });
     setEditorOpen(false);
     setEditingEntry(null);
     notify(exists ? `Saved "${entry.title}"` : `Added "${entry.title}"`);
     if (!exists) {
       setActiveCategory('ALL');
-      setActiveIndex(entries.length - 1);
+      const idx = sorted.findIndex((e) => e.id === entry.id);
+      setActiveIndex(idx >= 0 ? idx : 0);
     }
   };
 
@@ -314,7 +360,7 @@ const ArchiveApp: React.FC = () => {
   };
 
   const handleSaveSettings = (settings: ArchiveSettings) => {
-    void persistDb({ ...db, settings });
+    void persistDb({ ...db, settings: { ...settings, enableParallax: false } });
     setSettingsOpen(false);
     notify('Archive settings updated');
   };
@@ -330,11 +376,12 @@ const ArchiveApp: React.FC = () => {
     const res = await importLibrary();
     if (res.canceled) return;
     if (res.ok && res.database) {
-      setDb(res.database);
+      const sortedEntries = sortEntriesByYear(res.database.entries);
+      setDb({ ...res.database, entries: sortedEntries });
       setActiveCategory('ALL');
-      setActiveIndex(Math.floor(res.database.entries.length / 2));
+      setActiveIndex(0);
       setSettingsOpen(false);
-      notify(`Imported ${res.count ?? res.database.entries.length} tapes`);
+      notify(`Imported ${res.count ?? sortedEntries.length} tapes`);
     } else {
       notify(res.error || 'Import failed', 'error');
     }
@@ -344,12 +391,11 @@ const ArchiveApp: React.FC = () => {
     notify(`Importing ${file.name}…`);
     const res = await importZipPack(file, db);
     if (res.ok && res.database) {
-      for (const e of res.database.entries) invalidateEntryTextures(e.id);
-      await persistDb(res.database);
+      const sortedEntries = sortEntriesByYear(res.database.entries);
+      for (const e of sortedEntries) invalidateEntryTextures(e.id);
+      await persistDb({ ...res.database, entries: sortedEntries });
       setActiveCategory('ALL');
-      if (res.addedCount > 0) {
-        setActiveIndex(res.database.entries.length - 1);
-      }
+      setActiveIndex(0);
       setSettingsOpen(false);
       notify(`Zip imported: ${res.addedCount} added, ${res.updatedCount} updated`);
     } else {
@@ -377,7 +423,6 @@ const ArchiveApp: React.FC = () => {
             entries={filteredEntries}
             activeIndex={clampedIndex}
             wearLevel={db.settings.wearLevel}
-            parallaxIntensity={parallaxIntensity}
             focusedId={focusedId}
             focusStep={focusStep}
             zoomZone={zoomZone}
@@ -412,8 +457,8 @@ const ArchiveApp: React.FC = () => {
           <>
             <Header
               settings={db.settings}
-              parallaxIntensity={parallaxIntensity}
-              onChangeParallaxIntensity={handleChangeParallaxIntensity}
+              soundMuted={soundMuted}
+              onToggleMute={handleToggleMute}
               onOpenSettings={() => setSettingsOpen(true)}
               onOpenLibrary={() => setLibraryOpen(true)}
               onOpenAdd={() => {
@@ -435,7 +480,10 @@ const ArchiveApp: React.FC = () => {
               categories={db.settings.categories}
               activeCategory={activeCategory}
               onSelectCategory={handleSelectCategory}
-              onSelectIndex={setActiveIndex}
+              onSelectIndex={(idx) => {
+                if (idx !== clampedIndex) playShelfTick();
+                setActiveIndex(idx);
+              }}
               onInspect={() => {
                 if (activeEntry) enterFocus(activeEntry);
               }}
@@ -450,6 +498,8 @@ const ArchiveApp: React.FC = () => {
             zoomZone={zoomZone}
             vcrPhase={vcrPhase}
             infoOpen={infoOpen}
+            soundMuted={soundMuted}
+            onToggleMute={handleToggleMute}
             onToggleInfo={() => setInfoOpen((o) => !o)}
             onPlayVcr={handlePlayInVcr}
             onEjectVcr={handleEjectVcr}

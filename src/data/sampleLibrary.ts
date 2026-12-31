@@ -1,4 +1,5 @@
 import type { ArchiveDatabase, ArchiveSettings, VhsEntry } from '../types/vhs';
+import { sortEntriesByYear } from '../utils/sortEntries';
 
 export const DEFAULT_SETTINGS: ArchiveSettings = {
   brandTitle: 'VHS™',
@@ -233,11 +234,13 @@ export function createInitialDatabase(): ArchiveDatabase {
   return {
     version: 2,
     settings: { ...DEFAULT_SETTINGS, categories: [...DEFAULT_SETTINGS.categories] },
-    entries: SAMPLE_ENTRIES.map((e) => ({
-      ...e,
-      tags: [...e.tags],
-      palette: { ...e.palette },
-      textures: { ...e.textures },
-    })),
+    entries: sortEntriesByYear(
+      SAMPLE_ENTRIES.map((e) => ({
+        ...e,
+        tags: [...e.tags],
+        palette: { ...e.palette },
+        textures: { ...e.textures },
+      }))
+    ),
   };
 }

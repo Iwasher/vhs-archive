@@ -317,15 +317,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               3D Shelf & Texture Aging
             </h3>
             <div className="space-y-3">
-              <label className="flex cursor-pointer items-center justify-between text-xs text-white/85">
-                <span>Subtle mouse perspective parallax</span>
-                <input
-                  type="checkbox"
-                  checked={draft.enableParallax}
-                  onChange={(e) => setDraft({ ...draft, enableParallax: e.target.checked })}
-                  className="accent-white"
-                />
-              </label>
               <div>
                 <div className="mb-1 flex items-center justify-between text-xs text-white/85">
                   <span>Cardboard edge wear intensity</span>

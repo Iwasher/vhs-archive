@@ -11,6 +11,8 @@ import {
   Square,
   Star,
   Trash2,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import type { TextZoomZone, VhsAlbumItem, VhsEntry } from '../../types/vhs';
@@ -23,6 +25,8 @@ interface FocusOverlayProps {
   zoomZone: TextZoomZone | null;
   vcrPhase: VcrPhase;
   infoOpen: boolean;
+  soundMuted: boolean;
+  onToggleMute: () => void;
   onToggleInfo: () => void;
   onPlayVcr: () => void;
   onEjectVcr: () => void;
@@ -33,31 +37,60 @@ interface FocusOverlayProps {
   onDelete: () => void;
 }
 
-function getTrailerEmbedInfo(
-  raw?: string
-): { kind: 'iframe' | 'video' | 'none'; src: string } {
+type TrailerEmbedInfo = {
+  kind: 'iframe' | 'video' | 'none';
+  src: string;
+  aspect: 'landscape' | 'vertical';
+};
+
+function getTrailerEmbedInfo(raw?: string): TrailerEmbedInfo {
   const url = raw?.trim();
-  if (!url) return { kind: 'none', src: '' };
+  if (!url) return { kind: 'none', src: '', aspect: 'landscape' };
+
   const ytMatch =
     /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{6,})/i.exec(url);
   if (ytMatch) {
+    const id = ytMatch[1];
     return {
       kind: 'iframe',
-      src: `https://www.youtube.com/embed/${ytMatch[1]}?autoplay=1&rel=0&modestbranding=1`,
+      src: `https://www.youtube.com/embed/${id}?autoplay=1&rel=0&modestbranding=1&playsinline=1&loop=1&playlist=${id}`,
+      aspect: 'landscape',
     };
   }
+
+  const ttMatch = /tiktok\.com\/(?:@[^/]+\/video\/|embed\/(?:v2\/)?)(\d{6,})/i.exec(url);
+  if (ttMatch) {
+    const id = ttMatch[1];
+    return {
+      kind: 'iframe',
+      src: `https://www.tiktok.com/player/v1/${id}?autoplay=1&loop=1&music_info=0&description=0`,
+      aspect: 'vertical',
+    };
+  }
+
   const vimeoMatch = /vimeo\.com\/(?:video\/)?(\d+)/i.exec(url);
   if (vimeoMatch) {
     return {
       kind: 'iframe',
-      src: `https://player.vimeo.com/video/${vimeoMatch[1]}?autoplay=1`,
+      src: `https://player.vimeo.com/video/${vimeoMatch[1]}?autoplay=1&loop=1`,
+      aspect: 'landscape',
     };
   }
+
   if (/^(https?:|file:|vhs-asset:|blob:|data:)/i.test(url)) {
-    return { kind: 'video', src: url };
+    return { kind: 'video', src: url, aspect: 'landscape' };
   }
-  return { kind: 'none', src: '' };
+  return { kind: 'none', src: '', aspect: 'landscape' };
 }
+
+const FEATHERED_MASK_STYLE: React.CSSProperties = {
+  WebkitMaskImage:
+    'linear-gradient(to right, transparent 0%, black 14%, black 86%, transparent 100%), linear-gradient(to bottom, transparent 0%, black 14%, black 86%, transparent 100%)',
+  WebkitMaskComposite: 'source-in',
+  maskImage:
+    'linear-gradient(to right, transparent 0%, black 14%, black 86%, transparent 100%), linear-gradient(to bottom, transparent 0%, black 14%, black 86%, transparent 100%)',
+  maskComposite: 'intersect',
+};
 
 export const FocusOverlay: React.FC<FocusOverlayProps> = ({
   entry,
@@ -65,6 +98,8 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
   zoomZone,
   vcrPhase,
   infoOpen,
+  soundMuted,
+  onToggleMute,
   onToggleInfo,
   onPlayVcr,
   onEjectVcr,
@@ -103,19 +138,107 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
 
   const appDesc = entry.appDescription?.trim() || entry.description;
   const isVcrActive = vcrPhase !== 'idle';
+  const showRightColumn = !isVcrActive && !zoomZone && !infoOpen;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-30">
-      {/* Quiet top-left Back link */}
-      <button
-        id="btn-inspect-back"
-        type="button"
-        onClick={onBack}
-        className="pointer-events-auto fixed left-6 top-6 flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.18em] text-white/55 transition-colors hover:text-white"
-      >
-        <ArrowLeft className="h-3.5 w-3.5" />
-        <span>Back</span>
-      </button>
+      {/* Quiet top-left Back link + compact SFX toggle */}
+      <div className="pointer-events-auto fixed left-6 top-6 flex items-center gap-4">
+        <button
+          id="btn-inspect-back"
+          type="button"
+          onClick={onBack}
+          className="flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.18em] text-white/55 transition-colors hover:text-white"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          <span>Back</span>
+        </button>
+
+        <button
+          id="btn-focus-toggle-sfx"
+          type="button"
+          onClick={onToggleMute}
+          title={soundMuted ? 'Unmute VHS/VCR sound effects' : 'Mute VHS/VCR sound effects'}
+          aria-label={soundMuted ? 'Unmute sound effects' : 'Mute sound effects'}
+          aria-pressed={!soundMuted}
+          className="flex items-center gap-1.5 border border-white/15 bg-black/75 px-2 py-1 font-mono text-[9px] uppercase tracking-[0.14em] text-white/55 transition-colors hover:border-white/40 hover:text-white"
+        >
+          {soundMuted ? (
+            <VolumeX className="h-3 w-3 text-white/45" />
+          ) : (
+            <Volume2 className="h-3 w-3 text-white/80" />
+          )}
+          <span className="hidden sm:inline">{soundMuted ? 'Muted' : 'SFX'}</span>
+        </button>
+      </div>
+
+      {/* Right-Hand Column: Top-Right Title + Feathered Borderless Autoplay Video Player */}
+      {showRightColumn && (
+        <div
+          id="focus-right-column"
+          className="pointer-events-none fixed right-6 top-6 z-20 flex w-[340px] max-w-[38vw] flex-col items-end text-right sm:right-8 xl:w-[390px]"
+        >
+          <h2
+            id="focus-top-right-title"
+            className="font-display text-3xl font-semibold leading-[1.04] tracking-[0.01em] text-white/95 drop-shadow-[0_4px_16px_rgba(0,0,0,0.9)] sm:text-[38px]"
+          >
+            {entry.title}
+          </h2>
+          <div className="mt-1.5 flex flex-wrap items-center justify-end gap-2 font-mono text-[10px] uppercase tracking-[0.16em] text-white/50">
+            <span>{entry.year}</span>
+            {entry.runtime && <span>· {entry.runtime}</span>}
+            {entry.rating && <span>· {entry.rating}</span>}
+            {entry.imdbScore && (
+              <span className="inline-flex items-center gap-1 text-[#e6bd78]">
+                · <Star className="h-2.5 w-2.5 fill-[#d6a456] text-[#d6a456]" />
+                {entry.imdbScore}
+              </span>
+            )}
+          </div>
+
+          {trailerInfo.kind !== 'none' && (
+            <div
+              id="focus-autoplay-player"
+              className={[
+                'pointer-events-auto relative mt-5 overflow-hidden bg-transparent',
+                trailerInfo.aspect === 'vertical'
+                  ? 'aspect-[9/16] w-[220px] max-h-[54vh] xl:w-[244px]'
+                  : 'aspect-video w-full',
+              ].join(' ')}
+              style={FEATHERED_MASK_STYLE}
+            >
+              {trailerInfo.kind === 'iframe' ? (
+                <iframe
+                  key={trailerInfo.src}
+                  src={trailerInfo.src}
+                  title={`${entry.title} Trailer`}
+                  className="h-full w-full border-0 bg-transparent"
+                  allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+                  allowFullScreen
+                />
+              ) : (
+                <video
+                  key={trailerInfo.src}
+                  src={trailerInfo.src}
+                  autoPlay
+                  loop
+                  playsInline
+                  className="h-full w-full bg-transparent object-cover"
+                />
+              )}
+              {/* Soft radial OLED black vignette dissolving all edges into #000000 */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0"
+                style={{
+                  background:
+                    'radial-gradient(ellipse at center, transparent 48%, rgba(0,0,0,0.62) 79%, #000000 100%)',
+                }}
+              />
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Whisper-quiet bottom-left gesture cue (capped so it never overlaps center button) */}
       <p className="pointer-events-none fixed bottom-6 left-6 hidden max-w-[calc(50vw-138px)] truncate font-mono text-[10px] tracking-[0.08em] text-white/38 md:block sm:left-8">
@@ -150,12 +273,12 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
         </div>
       )}
 
-      {/* Corner Clickable Logo Decal (keeps dead-center VHS completely unobstructed!) */}
+      {/* Corner Clickable Logo Decal (keeps focused VHS unobstructed!) */}
       {!zoomZone && (
         <div
           className={[
             'pointer-events-auto fixed bottom-6 right-6 flex max-w-[260px] flex-col items-end text-right transition-all duration-300 sm:right-8',
-            infoOpen ? 'pointer-events-none opacity-0 scale-95' : 'opacity-100 scale-100',
+            infoOpen ? 'pointer-events-none scale-95 opacity-0' : 'scale-100 opacity-100',
           ].join(' ')}
         >
           <button
@@ -175,17 +298,12 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
                 className="max-h-14 max-w-[220px] object-contain opacity-90 transition-all duration-200 group-hover:scale-[1.04] group-hover:opacity-100"
               />
             ) : (
-              <div className="flex flex-col items-end">
-                <span className="font-display text-3xl font-semibold leading-none tracking-[0.02em] text-white/90 transition-colors group-hover:text-white">
-                  {entry.title}
-                </span>
-                <span
-                  className="mt-1 text-[9px] font-medium uppercase tracking-[0.22em]"
-                  style={{ color: entry.palette.accent || '#d9483b' }}
-                >
-                  {entry.year} · Summary & Album
-                </span>
-              </div>
+              <span
+                className="text-[9px] font-medium uppercase tracking-[0.22em] transition-opacity group-hover:opacity-100"
+                style={{ color: entry.palette.accent || '#d9483b' }}
+              >
+                Summary & Album
+              </span>
             )}
             <div className="mt-1.5 flex items-center gap-2 font-mono text-[9px] uppercase tracking-[0.18em] text-white/40 transition-colors group-hover:text-white/80">
               {entry.imdbScore && (

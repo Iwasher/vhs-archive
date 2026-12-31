@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { useEffect, useMemo, useState } from 'react';
 import type { TextureSlot, VhsEntry } from '../types/vhs';
 import {
   applyRealisticSlipcaseWear,
@@ -13,7 +14,28 @@ import {
   type WearSurface,
 } from './proceduralTextures';
 
-const textureCache = new Map<string, THREE.Texture>();
+export type TextureTier = 'shelf' | 'full';
+
+interface CachedEntry {
+  texture: THREE.Texture;
+  tierLoaded: 'placeholder' | TextureTier;
+  lastUsed: number;
+}
+
+interface QueueJob {
+  key: string;
+  priority: number; // higher runs sooner (full/focus = 10, shelf spine = 6, shelf front = 5)
+  run: () => Promise<void>;
+}
+
+const MAX_CACHE_TEXTURES = 96;
+const MAX_JOBS_PER_FRAME = 2;
+
+const textureCache = new Map<string, CachedEntry>();
+const listeners = new Map<string, Set<(tex: THREE.Texture) => void>>();
+const pendingKeys = new Set<string>();
+const loadQueue: QueueJob[] = [];
+let rafScheduled = false;
 
 let maxAnisotropy = 8;
 let sharedCardboardRoughness: THREE.CanvasTexture | null = null;
@@ -21,11 +43,32 @@ let sharedPlasticRoughness: THREE.CanvasTexture | null = null;
 let sharedCardboardBump: THREE.CanvasTexture | null = null;
 let sharedPlasticBump: THREE.CanvasTexture | null = null;
 
+function notifyTextureListeners(key: string, tex: THREE.Texture): void {
+  const subs = listeners.get(key);
+  if (!subs) return;
+  for (const cb of subs) cb(tex);
+}
+
+function subscribeTexture(key: string, cb: (tex: THREE.Texture) => void): () => void {
+  let subs = listeners.get(key);
+  if (!subs) {
+    subs = new Set();
+    listeners.set(key, subs);
+  }
+  subs.add(cb);
+  return () => {
+    const current = listeners.get(key);
+    if (!current) return;
+    current.delete(cb);
+    if (current.size === 0) listeners.delete(key);
+  };
+}
+
 export function setRendererAnisotropy(gl: THREE.WebGLRenderer): void {
   maxAnisotropy = Math.min(16, gl.capabilities.getMaxAnisotropy() || 8);
-  for (const tex of textureCache.values()) {
-    tex.anisotropy = maxAnisotropy;
-    tex.needsUpdate = true;
+  for (const item of textureCache.values()) {
+    item.texture.anisotropy = maxAnisotropy;
+    item.texture.needsUpdate = true;
   }
 }
 
@@ -71,21 +114,6 @@ function configureTexture(tex: THREE.Texture, isColor = true): THREE.Texture {
   return tex;
 }
 
-function buildProceduralCanvas(entry: VhsEntry, slot: TextureSlot, wear: number): HTMLCanvasElement {
-  switch (slot) {
-    case 'frontCover':
-      return generateFrontCoverCanvas(entry, wear);
-    case 'backCover':
-      return generateBackCoverCanvas(entry, wear);
-    case 'spine':
-      return generateSpineCanvas(entry, wear);
-    case 'cassetteLabel':
-      return generateCassetteLabelCanvas(entry);
-    case 'cassetteSpine':
-      return generateCassetteSpineCanvas(entry);
-  }
-}
-
 function slotToWearSurface(slot: TextureSlot): WearSurface {
   if (slot === 'frontCover') return 'front';
   if (slot === 'backCover') return 'back';
@@ -93,7 +121,20 @@ function slotToWearSurface(slot: TextureSlot): WearSurface {
   return 'cassette';
 }
 
-function slotDimensions(slot: TextureSlot): [number, number] {
+function slotDimensions(slot: TextureSlot, tier: TextureTier): [number, number] {
+  if (tier === 'shelf') {
+    switch (slot) {
+      case 'frontCover':
+      case 'backCover':
+        return [354, 640]; // crisp shelf-friendly resolution (~640px tall)
+      case 'spine':
+        return [90, 640];
+      case 'cassetteLabel':
+        return [512, 192];
+      case 'cassetteSpine':
+        return [512, 80];
+    }
+  }
   switch (slot) {
     case 'frontCover':
     case 'backCover':
@@ -117,97 +158,351 @@ function simpleHash(str: string): number {
 }
 
 /**
- * Loads a custom uploaded image and automatically composites our reusable
- * vintage wear layer over it so any uploaded cover inherits realistic edge abrasion.
+ * Tiny instant zero-lag placeholder texture tinted with each tape's palette.primary & palette.secondary.
  */
-function compositeCustomImageWithWear(
+function createPalettePlaceholder(primaryHex: string, secondaryHex: string): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 16;
+  c.height = 16;
+  const ctx = c.getContext('2d')!;
+  const grad = ctx.createLinearGradient(0, 0, 0, 16);
+  grad.addColorStop(0, primaryHex || '#2a2623');
+  grad.addColorStop(1, secondaryHex || '#121110');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 16, 16);
+  return configureTexture(new THREE.CanvasTexture(c), true) as THREE.CanvasTexture;
+}
+
+function buildProceduralCanvas(entry: VhsEntry, slot: TextureSlot, wear: number): HTMLCanvasElement {
+  switch (slot) {
+    case 'frontCover':
+      return generateFrontCoverCanvas(entry, wear);
+    case 'backCover':
+      return generateBackCoverCanvas(entry, wear);
+    case 'spine':
+      return generateSpineCanvas(entry, wear);
+    case 'cassetteLabel':
+      return generateCassetteLabelCanvas(entry);
+    case 'cassetteSpine':
+      return generateCassetteSpineCanvas(entry);
+  }
+}
+
+function scaleCanvas(source: HTMLCanvasElement, w: number, h: number): HTMLCanvasElement {
+  if (source.width === w && source.height === h) return source;
+  const out = document.createElement('canvas');
+  out.width = w;
+  out.height = h;
+  const ctx = out.getContext('2d')!;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(source, 0, 0, w, h);
+  return out;
+}
+
+/**
+ * Decodes custom images off the main thread via createImageBitmap when supported,
+ * resizing directly to target dimensions before uploading to WebGL with mipmaps.
+ */
+async function decodeAndCompositeCustom(
   url: string,
   entry: VhsEntry,
   slot: TextureSlot,
   wear: number,
-  targetTex: THREE.CanvasTexture
-): void {
-  const img = new Image();
-  img.crossOrigin = 'anonymous';
-  img.onload = () => {
-    const [w, h] = slotDimensions(slot);
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d')!;
+  tier: TextureTier
+): Promise<HTMLCanvasElement> {
+  const [w, h] = slotDimensions(slot, tier);
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
 
-    // Object-cover draw so custom scans fit cleanly with zero distortion
-    const imgRatio = img.width / Math.max(1, img.height);
+  const drawCoverFit = (src: CanvasImageSource, srcW: number, srcH: number) => {
+    const imgRatio = srcW / Math.max(1, srcH);
     const targetRatio = w / h;
     let sx = 0;
     let sy = 0;
-    let sw = img.width;
-    let sh = img.height;
+    let sw = srcW;
+    let sh = srcH;
     if (imgRatio > targetRatio) {
-      sw = img.height * targetRatio;
-      sx = (img.width - sw) / 2;
+      sw = srcH * targetRatio;
+      sx = (srcW - sw) / 2;
     } else {
-      sh = img.width / targetRatio;
-      sy = (img.height - sh) / 2;
+      sh = srcW / targetRatio;
+      sy = (srcH - sh) / 2;
     }
-    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, w, h);
-
-    // Reusable layered wear mask over custom artwork!
-    const wearStrength = slot === 'cassetteLabel' || slot === 'cassetteSpine' ? Math.min(0.35, wear) : wear;
-    applyRealisticSlipcaseWear(
-      ctx,
-      w,
-      h,
-      slotToWearSurface(slot),
-      simpleHash(`${entry.id}-${slot}`),
-      wearStrength
-    );
-
-    targetTex.image = canvas;
-    targetTex.needsUpdate = true;
+    ctx.drawImage(src, sx, sy, sw, sh, 0, 0, w, h);
   };
-  img.onerror = (err) => {
-    console.warn(`[Texture] Failed loading custom ${slot} for ${entry.title}:`, err);
-  };
-  img.src = url;
+
+  let decodedOffThread = false;
+  if (typeof createImageBitmap === 'function' && !/\.svg(?:$|\?)/i.test(url)) {
+    try {
+      const resp = await fetch(url);
+      if (resp.ok) {
+        const blob = await resp.blob();
+        const bitmap = await createImageBitmap(blob, {
+          resizeHeight: h,
+          resizeQuality: 'high',
+        });
+        drawCoverFit(bitmap, bitmap.width, bitmap.height);
+        bitmap.close();
+        decodedOffThread = true;
+      }
+    } catch {
+      // Fallback cleanly to HTMLImageElement below
+    }
+  }
+
+  if (!decodedOffThread) {
+    await new Promise<void>((resolve, reject) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        drawCoverFit(img, img.width, img.height);
+        resolve();
+      };
+      img.onerror = (err) => reject(err);
+      img.src = url;
+    });
+  }
+
+  const wearStrength =
+    slot === 'cassetteLabel' || slot === 'cassetteSpine' ? Math.min(0.35, wear) : wear;
+  applyRealisticSlipcaseWear(
+    ctx,
+    w,
+    h,
+    slotToWearSurface(slot),
+    simpleHash(`${entry.id}-${slot}`),
+    wearStrength
+  );
+
+  return canvas;
 }
 
+function evictOldTexturesIfNeeded(): void {
+  if (textureCache.size <= MAX_CACHE_TEXTURES) return;
+  const sorted = [...textureCache.entries()].sort((a, b) => a[1].lastUsed - b[1].lastUsed);
+  const toRemove = textureCache.size - MAX_CACHE_TEXTURES;
+  for (let i = 0; i < toRemove; i++) {
+    const [key, item] = sorted[i];
+    if (listeners.has(key)) continue; // keep textures currently mounted in the scene
+    item.texture.dispose();
+    textureCache.delete(key);
+  }
+}
+
+function scheduleQueueFlush(): void {
+  if (rafScheduled || loadQueue.length === 0) return;
+  rafScheduled = true;
+  requestAnimationFrame(() => {
+    rafScheduled = false;
+    loadQueue.sort((a, b) => b.priority - a.priority);
+    const batch = loadQueue.splice(0, MAX_JOBS_PER_FRAME);
+    for (const job of batch) {
+      pendingKeys.delete(job.key);
+      void job.run();
+    }
+    if (loadQueue.length > 0) {
+      scheduleQueueFlush();
+    }
+  });
+}
+
+function enqueueJob(key: string, priority: number, run: () => Promise<void>): void {
+  if (pendingKeys.has(key)) return;
+  pendingKeys.add(key);
+  loadQueue.push({ key, priority, run });
+  scheduleQueueFlush();
+}
+
+function buildSlotCacheKey(entry: VhsEntry, slot: TextureSlot, wear: number): string {
+  const customUrl = entry.textures[slot];
+  const wearKey = Math.round(wear * 10);
+  return customUrl
+    ? `custom:${entry.id}:${slot}:${customUrl}:${wearKey}`
+    : `proc:${entry.id}:${slot}:${entry.updatedAt}:${entry.title}:${entry.subtitle}:${entry.year}:${entry.palette.primary}:${entry.palette.accent}:${wearKey}`;
+}
+
+function buildFlapCacheKey(entry: VhsEntry, wear: number): string {
+  const wearKey = Math.round(wear * 10);
+  return `flap:${entry.id}:${entry.updatedAt}:${entry.title}:${entry.palette.primary}:${wearKey}`;
+}
+
+/**
+ * Replaces the cached texture with a BRAND-NEW THREE.CanvasTexture sized to the decoded canvas.
+ * Avoids WebGL2 immutable texStorage2D resize failure when upgrading from a 16x16 placeholder!
+ */
+function commitFreshTexture(
+  cacheKey: string,
+  canvas: HTMLCanvasElement,
+  tier: TextureTier
+): THREE.Texture {
+  const prev = textureCache.get(cacheKey);
+  const freshTex = configureTexture(new THREE.CanvasTexture(canvas), true);
+  textureCache.set(cacheKey, {
+    texture: freshTex,
+    tierLoaded: tier,
+    lastUsed: performance.now(),
+  });
+  notifyTextureListeners(cacheKey, freshTex);
+  // Dispose previous placeholder/low-tier texture on the next frame after React rebinds
+  if (prev && prev.texture !== freshTex) {
+    requestAnimationFrame(() => prev.texture.dispose());
+  }
+  return freshTex;
+}
+
+/**
+ * Non-blocking async & lazy VHS texture getter.
+ * Immediately returns the current cached texture (starting as a 16x16 palette placeholder)
+ * and queues a staggered requestAnimationFrame job when upgrades are needed.
+ */
 export function getVhsSlotTexture(
   entry: VhsEntry,
   slot: TextureSlot,
-  wear = 0.72
+  wear = 0.72,
+  tier: TextureTier = 'full',
+  shouldLoad = true
 ): THREE.Texture {
   const customUrl = entry.textures[slot];
-  const wearKey = Math.round(wear * 10);
-  const key = customUrl
-    ? `custom:${entry.id}:${slot}:${customUrl}:${wearKey}`
-    : `proc:${entry.id}:${slot}:${entry.updatedAt}:${entry.title}:${entry.subtitle}:${entry.year}:${entry.palette.primary}:${entry.palette.accent}:${wearKey}`;
+  const cacheKey = buildSlotCacheKey(entry, slot, wear);
 
-  const existing = textureCache.get(key);
-  if (existing) {
-    return existing;
+  let cached = textureCache.get(cacheKey);
+  if (!cached) {
+    const placeholder = createPalettePlaceholder(entry.palette.primary, entry.palette.secondary);
+    cached = {
+      texture: placeholder,
+      tierLoaded: 'placeholder',
+      lastUsed: performance.now(),
+    };
+    textureCache.set(cacheKey, cached);
+    evictOldTexturesIfNeeded();
+  } else {
+    cached.lastUsed = performance.now();
   }
 
-  const fallbackCanvas = buildProceduralCanvas(entry, slot, wear);
-  const baseTex = configureTexture(new THREE.CanvasTexture(fallbackCanvas), true) as THREE.CanvasTexture;
-  textureCache.set(key, baseTex);
+  const needsUpgrade =
+    shouldLoad &&
+    (cached.tierLoaded === 'placeholder' || (tier === 'full' && cached.tierLoaded === 'shelf'));
 
-  if (customUrl) {
-    compositeCustomImageWithWear(customUrl, entry, slot, wear, baseTex);
+  if (needsUpgrade) {
+    const jobKey = `${cacheKey}:${tier}`;
+    const priority =
+      tier === 'full' ? 10 : slot === 'spine' ? 6 : slot === 'frontCover' ? 5 : 2;
+
+    enqueueJob(jobKey, priority, async () => {
+      try {
+        const current = textureCache.get(cacheKey);
+        if (!current) return;
+        if (
+          current.tierLoaded === 'full' ||
+          (tier === 'shelf' && current.tierLoaded === 'shelf')
+        ) {
+          return;
+        }
+
+        let finalCanvas: HTMLCanvasElement;
+        if (customUrl) {
+          finalCanvas = await decodeAndCompositeCustom(customUrl, entry, slot, wear, tier);
+        } else {
+          const [w, h] = slotDimensions(slot, tier);
+          const rawCanvas = buildProceduralCanvas(entry, slot, wear);
+          finalCanvas = scaleCanvas(rawCanvas, w, h);
+        }
+
+        if (!textureCache.has(cacheKey)) return;
+        commitFreshTexture(cacheKey, finalCanvas, tier);
+      } catch (err) {
+        console.warn(`[Texture] Failed async load (${slot}, ${tier}) for ${entry.title}:`, err);
+      }
+    });
   }
 
-  return baseTex;
+  return cached.texture;
 }
 
-export function getVhsTopFlapTexture(entry: VhsEntry, wear = 0.72): THREE.Texture {
-  const wearKey = Math.round(wear * 10);
-  const key = `flap:${entry.id}:${entry.updatedAt}:${entry.title}:${entry.palette.primary}:${wearKey}`;
-  const existing = textureCache.get(key);
-  if (existing) return existing;
+export function useVhsSlotTexture(
+  entry: VhsEntry,
+  slot: TextureSlot,
+  wear = 0.72,
+  tier: TextureTier = 'full',
+  shouldLoad = true
+): THREE.Texture {
+  const cacheKey = useMemo(
+    () => buildSlotCacheKey(entry, slot, wear),
+    [entry.id, entry.textures[slot], entry.updatedAt, entry.title, entry.subtitle, entry.year, entry.palette.primary, entry.palette.accent, slot, wear]
+  );
 
-  const canvas = generateTopFlapCanvas(entry, wear);
-  const tex = configureTexture(new THREE.CanvasTexture(canvas), true);
-  textureCache.set(key, tex);
+  const [tex, setTex] = useState<THREE.Texture>(() =>
+    getVhsSlotTexture(entry, slot, wear, tier, shouldLoad)
+  );
+
+  useEffect(() => {
+    const current = getVhsSlotTexture(entry, slot, wear, tier, shouldLoad);
+    setTex((prev) => (prev === current ? prev : current));
+    return subscribeTexture(cacheKey, (nextTex) => {
+      setTex(nextTex);
+    });
+  }, [cacheKey, tier, shouldLoad, entry, slot, wear]);
+
+  return tex;
+}
+
+export function getVhsTopFlapTexture(
+  entry: VhsEntry,
+  wear = 0.72,
+  shouldLoad = true
+): THREE.Texture {
+  const key = buildFlapCacheKey(entry, wear);
+  let cached = textureCache.get(key);
+  if (!cached) {
+    const placeholder = createPalettePlaceholder(entry.palette.primary, entry.palette.secondary);
+    cached = {
+      texture: placeholder,
+      tierLoaded: 'placeholder',
+      lastUsed: performance.now(),
+    };
+    textureCache.set(key, cached);
+    evictOldTexturesIfNeeded();
+  } else {
+    cached.lastUsed = performance.now();
+  }
+
+  if (shouldLoad && cached.tierLoaded === 'placeholder') {
+    enqueueJob(`${key}:full`, 4, async () => {
+      const current = textureCache.get(key);
+      if (!current || current.tierLoaded !== 'placeholder') return;
+      const canvas = generateTopFlapCanvas(entry, wear);
+      commitFreshTexture(key, canvas, 'full');
+    });
+  }
+
+  return cached.texture;
+}
+
+export function useVhsTopFlapTexture(
+  entry: VhsEntry,
+  wear = 0.72,
+  shouldLoad = true
+): THREE.Texture {
+  const cacheKey = useMemo(
+    () => buildFlapCacheKey(entry, wear),
+    [entry.id, entry.updatedAt, entry.title, entry.palette.primary, wear]
+  );
+
+  const [tex, setTex] = useState<THREE.Texture>(() =>
+    getVhsTopFlapTexture(entry, wear, shouldLoad)
+  );
+
+  useEffect(() => {
+    const current = getVhsTopFlapTexture(entry, wear, shouldLoad);
+    setTex((prev) => (prev === current ? prev : current));
+    return subscribeTexture(cacheKey, (nextTex) => {
+      setTex(nextTex);
+    });
+  }, [cacheKey, shouldLoad, entry, wear]);
+
   return tex;
 }
 
@@ -224,9 +519,9 @@ export function invalidateEntryTextures(entryId: string): void {
   const prefixA = `custom:${entryId}:`;
   const prefixB = `proc:${entryId}:`;
   const prefixC = `flap:${entryId}:`;
-  for (const [key, tex] of textureCache.entries()) {
+  for (const [key, item] of textureCache.entries()) {
     if (key.startsWith(prefixA) || key.startsWith(prefixB) || key.startsWith(prefixC)) {
-      tex.dispose();
+      item.texture.dispose();
       textureCache.delete(key);
     }
   }

@@ -1,10 +1,11 @@
 import React from 'react';
+import { Volume2, VolumeX } from 'lucide-react';
 import type { ArchiveSettings } from '../../types/vhs';
 
 interface HeaderProps {
   settings: ArchiveSettings;
-  parallaxIntensity: number;
-  onChangeParallaxIntensity: (val: number) => void;
+  soundMuted: boolean;
+  onToggleMute: () => void;
   onOpenSettings: () => void;
   onOpenLibrary: () => void;
   onOpenAdd: () => void;
@@ -12,14 +13,12 @@ interface HeaderProps {
 
 export const Header: React.FC<HeaderProps> = ({
   settings,
-  parallaxIntensity,
-  onChangeParallaxIntensity,
+  soundMuted,
+  onToggleMute,
   onOpenSettings,
   onOpenLibrary,
   onOpenAdd,
 }) => {
-  const pct = Math.round(parallaxIntensity * 100);
-
   return (
     <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex h-16 items-center justify-between px-6 sm:px-8">
       {/* Left minimal wordmark & text nav */}
@@ -80,25 +79,29 @@ export const Header: React.FC<HeaderProps> = ({
         )}
       </div>
 
-      {/* Right minimal OLED Parallax Intensity slider (0%–100%, persisted in localStorage) */}
-      <div className="pointer-events-auto flex items-center gap-2.5 border border-white/18 bg-black/80 px-3 py-1.5 backdrop-blur-sm">
-        <label
-          htmlFor="slider-parallax"
-          className="font-mono text-[9px] uppercase tracking-[0.16em] text-white/50"
+      {/* Right minimal OLED sound toggle (persisted in localStorage) */}
+      <div className="pointer-events-auto flex items-center gap-3">
+        {settings.headerRightText && (
+          <span className="hidden font-mono text-[10px] tracking-[0.14em] text-white/40 sm:inline">
+            {settings.headerRightText}
+          </span>
+        )}
+        <button
+          id="btn-toggle-sfx"
+          type="button"
+          onClick={onToggleMute}
+          title={soundMuted ? 'Unmute VHS/VCR sound effects' : 'Mute VHS/VCR sound effects'}
+          aria-label={soundMuted ? 'Unmute sound effects' : 'Mute sound effects'}
+          aria-pressed={!soundMuted}
+          className="flex items-center gap-2 border border-white/18 bg-black/80 px-2.5 py-1.5 font-mono text-[9px] uppercase tracking-[0.16em] text-white/65 backdrop-blur-sm transition-colors hover:border-white/45 hover:text-white"
         >
-          Parallax
-        </label>
-        <input
-          id="slider-parallax"
-          type="range"
-          min={0}
-          max={100}
-          step={1}
-          value={pct}
-          onChange={(e) => onChangeParallaxIntensity(Number(e.target.value) / 100)}
-          className="h-[2px] w-20 cursor-pointer appearance-none bg-white/25 accent-white"
-        />
-        <span className="w-7 text-right font-mono text-[9px] text-white/75">{pct}%</span>
+          {soundMuted ? (
+            <VolumeX className="h-3.5 w-3.5 text-white/45" />
+          ) : (
+            <Volume2 className="h-3.5 w-3.5 text-white/85" />
+          )}
+          <span>{soundMuted ? 'SFX Off' : 'SFX On'}</span>
+        </button>
       </div>
     </header>
   );

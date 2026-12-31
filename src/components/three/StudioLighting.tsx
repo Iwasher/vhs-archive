@@ -9,10 +9,11 @@ interface StudioLightingProps {
 }
 
 /**
- * Controlled OLED-black studio lighting rig with baked PMREM Environment:
- * - Pure #000000 background stays untouched while subtle ~0.45-intensity softbox PMREM
- *   environment reflections pick out brushed aluminum, beveled edges, and acrylic glass!
- * - Tight, restrained red VFD/LED point lights with zero foggy faceplate wash.
+ * Calibrated 3-point PBR studio lighting rig preserving pure OLED black (#000000) in empty space:
+ * 1. Soft warm key DirectionalLight (2048x2048 PCFSoftShadowMap) from upper-front-left
+ * 2. Subtle cool rim DirectionalLight from behind/right catching cardboard edges, spines & reels
+ * 3. Low-intensity HemisphereLight + gentle ambient fill so shadow sides keep detail without washing blacks
+ * + Controlled 0.42 PMREM softbox Environment for crisp metal & acrylic reflections.
  */
 export const StudioLighting: React.FC<StudioLightingProps> = ({
   mode,
@@ -23,76 +24,77 @@ export const StudioLighting: React.FC<StudioLightingProps> = ({
 
   return (
     <>
-      <ambientLight intensity={isFocus ? 0.34 : isVcr ? 0.32 : 0.28} color="#f0e8dc" />
+      {/* Low-intensity hemisphere & ambient fill preserving pure #000000 void */}
+      <hemisphereLight args={['#d4e0f0', '#1f1712', isFocus ? 0.34 : 0.28]} />
+      <ambientLight intensity={isFocus ? 0.16 : isVcr ? 0.18 : 0.14} color="#efe7dc" />
 
-      {/* Crisp overhead studio softbox key */}
+      {/* 1. Soft warm key DirectionalLight angled from upper-front-left with 2048px soft shadows */}
       <directionalLight
-        position={isFocus ? [2.2, 4.4, 4.2] : isVcr ? [1.2, 3.8, 3.8] : [0.8, 4.4, 4.2]}
-        intensity={isFocus ? 1.95 : isVcr ? 1.65 : 1.85}
-        color="#fff0dc"
+        position={isVcr ? [-2.8, 4.8, 4.4] : [-3.4, 5.2, 4.6]}
+        intensity={isFocus ? 2.1 : isVcr ? 1.75 : 2.0}
+        color="#ffe4c4"
         castShadow
-        shadow-mapSize={[1024, 1024]}
+        shadow-mapSize={[2048, 2048]}
         shadow-camera-near={0.5}
-        shadow-camera-far={16}
-        shadow-camera-left={-6.5}
-        shadow-camera-right={6.5}
-        shadow-camera-top={4.5}
-        shadow-camera-bottom={-4.5}
-        shadow-bias={-0.0004}
-        shadow-normalBias={0.03}
-        shadow-radius={3}
+        shadow-camera-far={18}
+        shadow-camera-left={-7}
+        shadow-camera-right={7}
+        shadow-camera-top={5}
+        shadow-camera-bottom={-5}
+        shadow-bias={-0.00035}
+        shadow-normalBias={0.025}
+        shadow-radius={3.2}
       />
 
-      {/* Cool-neutral left rim separating dark gunmetal/ABS silhouettes from pure #000000 */}
+      {/* 2. Subtle cool rim DirectionalLight from behind/side catching edges, spine creases & plastic reels */}
       <directionalLight
-        position={[-5.2, 3.0, -1.6]}
-        intensity={isFocus ? 1.45 : isVcr ? 1.35 : 1.25}
-        color="#d8e5fb"
+        position={[4.6, 2.8, -3.4]}
+        intensity={isFocus ? 1.55 : isVcr ? 1.3 : 1.45}
+        color="#c8ddff"
       />
 
-      {/* Warm grazing edge kicker from upper-right */}
+      {/* Gentle back-left edge kicker separating dark molded shells from pure #000000 */}
       <directionalLight
-        position={[4.8, 1.6, 1.0]}
-        intensity={isFocus ? 1.3 : 1.05}
-        color="#ffe1bd"
+        position={[-4.8, 1.8, -2.6]}
+        intensity={isFocus ? 0.85 : 0.72}
+        color="#dce6f8"
       />
 
-      {/* Gentle under-fill catching back-shell chevron ribs, screw wells & VCR bottom markings */}
-      <directionalLight position={[0, -2.6, 4.4]} intensity={0.62} color="#f2e6d6" />
+      {/* Subtle warm under-fill retaining detail on cassette chevron ribs & VCR bottom silkscreen */}
+      <directionalLight position={[0.4, -2.8, 4.2]} intensity={0.44} color="#efe2d2" />
 
-      {/* Mode-specific tight accent lights */}
+      {/* Mode-specific restrained practical accents */}
       {mode === 'shelf' && (
         <pointLight
           position={[0, 1.6, -0.45]}
-          intensity={10.5}
+          intensity={9.2}
           distance={7.5}
           decay={2}
-          color="#ffcf96"
+          color="#ffd09a"
         />
       )}
 
       {mode === 'focus' && (
         <>
           <pointLight
-            position={[-0.2, 0.5, 2.8]}
-            intensity={3.4}
+            position={[-0.6, 0.6, 2.8]}
+            intensity={3.0}
             distance={6.0}
             decay={2}
             color="#fff0dc"
           />
           <pointLight
-            position={[0.4, -0.3, -2.8]}
-            intensity={3.8}
-            distance={6.0}
+            position={[0.6, -0.2, -2.8]}
+            intensity={3.4}
+            distance={6.2}
             decay={2}
-            color="#e4ecfa"
+            color="#d8e6fc"
           />
         </>
       )}
 
       {mode === 'vcr' && (
         <>
-          {/* Soft front key highlighting brushed anodized aluminum & raised button bevels */}
           <pointLight
             position={[-0.4, 1.4, 2.2]}
             intensity={5.4}
@@ -100,7 +102,6 @@ export const StudioLighting: React.FC<StudioLightingProps> = ({
             decay={2}
             color="#ffead2"
           />
-          {/* Subtle top/rear rim separating chamfered top housing from #000000 */}
           <pointLight
             position={[0.6, 1.3, -1.2]}
             intensity={4.2}
@@ -110,7 +111,7 @@ export const StudioLighting: React.FC<StudioLightingProps> = ({
           />
           {/* Tight restrained red VFD spill (zero foggy halo!) */}
           <pointLight
-            position={[1.44, -0.57, 0.94]}
+            position={[1.48, -0.57, 0.94]}
             intensity={vcrPlaying ? 0.85 : 0.42}
             distance={1.25}
             decay={2}
@@ -127,9 +128,8 @@ export const StudioLighting: React.FC<StudioLightingProps> = ({
         </>
       )}
 
-      {/* Controlled low-intensity studio softbox PMREM Environment (~0.45) so dark metals & acrylic catch crisp highlights */}
-      <Environment resolution={256} frames={1} environmentIntensity={0.46}>
-        {/* Overhead softbox */}
+      {/* Controlled low-intensity studio softbox PMREM Environment so metals & acrylic catch crisp glare */}
+      <Environment resolution={256} frames={1} environmentIntensity={0.44}>
         <Lightformer
           form="rect"
           intensity={3.6}
@@ -138,7 +138,6 @@ export const StudioLighting: React.FC<StudioLightingProps> = ({
           position={[0, 5.2, 3.0]}
           rotation={[-Math.PI / 2.4, 0, 0]}
         />
-        {/* Warm right specular strip */}
         <Lightformer
           form="rect"
           intensity={2.8}
@@ -147,7 +146,6 @@ export const StudioLighting: React.FC<StudioLightingProps> = ({
           position={[6.2, 1.1, 2.8]}
           rotation={[0, -Math.PI / 2.25, 0.14]}
         />
-        {/* Cool left rim strip */}
         <Lightformer
           form="rect"
           intensity={2.6}
@@ -156,7 +154,6 @@ export const StudioLighting: React.FC<StudioLightingProps> = ({
           position={[-6.2, 1.1, -1.6]}
           rotation={[0, Math.PI / 2.1, -0.1]}
         />
-        {/* Crisp front highlight bar (catches cassette acrylic windows & VCR smoked VFD glass!) */}
         <Lightformer
           form="rect"
           intensity={2.4}
@@ -165,10 +162,9 @@ export const StudioLighting: React.FC<StudioLightingProps> = ({
           position={[1.0, 2.2, 6.2]}
           rotation={[0, Math.PI, 0]}
         />
-        {/* Soft lower bounce catching bevels & bottom trim */}
         <Lightformer
           form="rect"
-          intensity={1.1}
+          intensity={1.0}
           color="#d8d4ce"
           scale={[14, 3.0, 1]}
           position={[0, -4.4, 2.2]}

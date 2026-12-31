@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import type { VhsEntry } from '../../types/vhs';
 
 interface BrowseBottomHudProps {
@@ -13,9 +13,9 @@ interface BrowseBottomHudProps {
 }
 
 /**
- * Minimalist OLED bottom HUD for Shelf-only layout (no Wave toggle or arrow buttons):
+ * Minimalist OLED bottom HUD for Shelf-only layout:
  * - Subtle tick & year scrubber across lower center
- * - Bottom-left: compact catalog index + large bold grotesk title
+ * - Bottom-left: compact catalog index + movie logo decal (falling back to styled title text)
  * - Bottom-right: concise muted blurb
  */
 export const BrowseBottomHud: React.FC<BrowseBottomHudProps> = ({
@@ -28,6 +28,14 @@ export const BrowseBottomHud: React.FC<BrowseBottomHudProps> = ({
   onSelectIndex,
   onInspect,
 }) => {
+  const [logoFailed, setLogoFailed] = useState(false);
+
+  useEffect(() => {
+    setLogoFailed(false);
+  }, [activeEntry?.id, activeEntry?.logoDecalUrl]);
+
+  const showLogoDecal = Boolean(activeEntry?.logoDecalUrl && !logoFailed);
+
   const indexLabel =
     entries.length > 0
       ? `${String(activeIndex + 1).padStart(2, '0')} / ${String(entries.length).padStart(2, '0')}`
@@ -92,7 +100,7 @@ export const BrowseBottomHud: React.FC<BrowseBottomHudProps> = ({
                   onClick={() => onSelectCategory(cat)}
                   className={
                     active
-                      ? 'text-white font-semibold'
+                      ? 'font-semibold text-white'
                       : 'text-white/35 transition-colors hover:text-white/75'
                   }
                 >
@@ -104,7 +112,7 @@ export const BrowseBottomHud: React.FC<BrowseBottomHudProps> = ({
         </div>
       )}
 
-      {/* Main Bottom Row: Bold Title Left / Muted Blurb Right (arrows removed) */}
+      {/* Main Bottom Row: Logo Decal Left / Muted Blurb Right */}
       <div className="flex items-end justify-between gap-6">
         <div className="pointer-events-auto min-w-0 max-w-xl">
           {activeEntry ? (
@@ -121,9 +129,19 @@ export const BrowseBottomHud: React.FC<BrowseBottomHudProps> = ({
                 <span>{activeEntry.catalogNumber || `VHA-${activeEntry.year}`}</span>
                 {activeEntry.runtime && <span>{activeEntry.runtime}</span>}
               </div>
-              <h1 className="mt-1 truncate text-3xl font-semibold tracking-[-0.025em] text-white transition-opacity group-hover:opacity-85 sm:text-[42px] sm:leading-[1.04]">
-                {activeEntry.title}
-              </h1>
+              {showLogoDecal ? (
+                <img
+                  src={activeEntry.logoDecalUrl}
+                  alt={activeEntry.title}
+                  onError={() => setLogoFailed(true)}
+                  className="mt-2 max-h-[110px] max-w-[340px] object-contain object-left-bottom transition-opacity group-hover:opacity-85"
+                  style={{ filter: 'drop-shadow(0 4px 14px rgba(0,0,0,0.85))' }}
+                />
+              ) : (
+                <h1 className="mt-1 truncate text-3xl font-semibold tracking-[-0.025em] text-white transition-opacity group-hover:opacity-85 sm:text-[42px] sm:leading-[1.04]">
+                  {activeEntry.title}
+                </h1>
+              )}
             </button>
           ) : (
             <p className="text-sm text-white/55">No tapes in this category.</p>

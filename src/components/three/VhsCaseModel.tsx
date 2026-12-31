@@ -4,8 +4,8 @@ import gsap from 'gsap';
 import * as THREE from 'three';
 import type { TextZoomZone, VhsEntry } from '../../types/vhs';
 import {
-  getVhsSlotTexture,
-  getVhsTopFlapTexture,
+  useVhsSlotTexture,
+  useVhsTopFlapTexture,
 } from '../../utils/textureCache';
 import {
   getAoGradientTexture,
@@ -38,6 +38,10 @@ interface VhsCaseModelProps {
   dimmed?: boolean;
   /** Enable clickable text-region hit-zones & direct flap/tape clicks */
   interactiveFocus?: boolean;
+  /** Resolution tier for async texture loader ('shelf' <= 640px vs 'full' 1040x1880) */
+  textureTier?: 'shelf' | 'full';
+  /** Lazy-load back cover, top flap, and cassette labels only when hovered or focused */
+  loadDetails?: boolean;
   onSelect?: () => void;
   onCaseClick?: () => void;
   onCassetteClick?: () => void;
@@ -55,6 +59,8 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
   useGsap = true,
   dimmed = false,
   interactiveFocus = false,
+  textureTier = 'full',
+  loadDetails = true,
   onSelect,
   onCaseClick,
   onCassetteClick,
@@ -72,22 +78,10 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
   const currentTint = useRef(new THREE.Color('#ffffff'));
   const targetTintColor = useMemo(() => new THREE.Color(), []);
 
-  const frontTex = useMemo(
-    () => getVhsSlotTexture(entry, 'frontCover', wearLevel),
-    [entry.id, entry.textures.frontCover, entry.updatedAt, entry.title, entry.subtitle, entry.year, entry.palette.primary, entry.palette.accent, wearLevel]
-  );
-  const backTex = useMemo(
-    () => getVhsSlotTexture(entry, 'backCover', wearLevel),
-    [entry.id, entry.textures.backCover, entry.updatedAt, entry.title, entry.subtitle, entry.year, entry.palette.primary, entry.palette.accent, wearLevel]
-  );
-  const spineTex = useMemo(
-    () => getVhsSlotTexture(entry, 'spine', wearLevel),
-    [entry.id, entry.textures.spine, entry.updatedAt, entry.title, entry.subtitle, entry.year, entry.palette.primary, entry.palette.accent, wearLevel]
-  );
-  const topFlapTex = useMemo(
-    () => getVhsTopFlapTexture(entry, wearLevel),
-    [entry.id, entry.updatedAt, entry.title, entry.palette.primary, wearLevel]
-  );
+  const frontTex = useVhsSlotTexture(entry, 'frontCover', wearLevel, textureTier, true);
+  const backTex = useVhsSlotTexture(entry, 'backCover', wearLevel, textureTier, loadDetails);
+  const spineTex = useVhsSlotTexture(entry, 'spine', wearLevel, textureTier, true);
+  const topFlapTex = useVhsTopFlapTexture(entry, wearLevel, loadDetails || shelfPeek > 0);
 
   const isClamshell = entry.caseStyle === 'clamshell';
   const isRigid = entry.caseStyle === 'rigid_box';
@@ -122,51 +116,53 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
 
   const outerArtMatProps = isClamshell
     ? {
-        roughness: 0.34,
+        // Semi-gloss clamshell plastic (roughness 0.32, subtle specular)
+        roughness: 0.32,
         roughnessMap: plasticPbr.roughnessMap,
         normalMap: plasticPbr.normalMap,
         normalScale: new THREE.Vector2(0.18, 0.18),
-        metalness: 0.06,
-        clearcoat: 0.72,
-        clearcoatRoughness: 0.2,
-        reflectivity: 0.88,
+        metalness: 0.08,
+        clearcoat: 0.56,
+        clearcoatRoughness: 0.22,
+        reflectivity: 0.9,
         envMapIntensity: 1.05,
       }
     : isRigid
       ? {
-          roughness: 0.76,
+          // Matte worn rigid box board (roughness 0.82)
+          roughness: 0.82,
           roughnessMap: cardboardPbr.roughnessMap,
           normalMap: cardboardPbr.normalMap,
           normalScale: new THREE.Vector2(0.24, 0.24),
-          metalness: 0.03,
-          clearcoat: 0.22,
-          clearcoatRoughness: 0.42,
-          reflectivity: 0.55,
-          envMapIntensity: 0.9,
+          metalness: 0.02,
+          clearcoat: 0.14,
+          clearcoatRoughness: 0.48,
+          reflectivity: 0.5,
+          envMapIntensity: 0.85,
         }
       : {
-          // Matte worn cardboard fibers with subtle satin ink sheen catching warm tungsten highlights
-          roughness: 0.8,
+          // Matte worn cardboard slipcase (roughness 0.82)
+          roughness: 0.82,
           roughnessMap: cardboardPbr.roughnessMap,
           normalMap: cardboardPbr.normalMap,
           normalScale: new THREE.Vector2(0.26, 0.26),
-          metalness: 0.03,
-          clearcoat: 0.24,
-          clearcoatRoughness: 0.44,
-          reflectivity: 0.52,
-          envMapIntensity: 0.88,
+          metalness: 0.02,
+          clearcoat: 0.14,
+          clearcoatRoughness: 0.48,
+          reflectivity: 0.5,
+          envMapIntensity: 0.85,
         };
 
   const plasticBodyMatProps = isClamshell
     ? {
         color: dimmed ? '#121110' : shellColor,
-        roughness: 0.5,
+        roughness: 0.32,
         roughnessMap: plasticPbr.roughnessMap,
         normalMap: plasticPbr.normalMap,
-        normalScale: new THREE.Vector2(0.22, 0.22),
+        normalScale: new THREE.Vector2(0.2, 0.2),
         metalness: 0.08,
-        clearcoat: 0.34,
-        clearcoatRoughness: 0.38,
+        clearcoat: 0.48,
+        clearcoatRoughness: 0.26,
       }
     : {
         color: dimmed ? '#14110e' : innerKraftColor,
@@ -545,6 +541,21 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
               <boxGeometry args={[CASE_W - 0.01, 0.008, WALL_T]} />
               <meshStandardMaterial color={dimmed ? '#1d1a16' : '#cfc2aa'} roughness={0.96} />
             </mesh>
+            {/* Subtle contact AO darkening inside the slipcase top opening slot */}
+            <mesh
+              position={[0, halfH - 0.14, halfD - WALL_T - 0.002]}
+              rotation={[0, Math.PI, 0]}
+            >
+              <planeGeometry args={[CASE_W - 0.015, 0.28]} />
+              <meshBasicMaterial map={aoTex} transparent opacity={0.58} depthWrite={false} />
+            </mesh>
+            <mesh
+              position={[0, halfH - 0.14, -(halfD - WALL_T - 0.002)]}
+              rotation={[0, 0, 0]}
+            >
+              <planeGeometry args={[CASE_W - 0.015, 0.28]} />
+              <meshBasicMaterial map={aoTex} transparent opacity={0.58} depthWrite={false} />
+            </mesh>
 
             {/* Hinged Top Cardboard Tuck-Flap (+Y edge, flips open smoothly on Click 1!) */}
             <group ref={topFlapRef} position={[0, halfH, -halfD]}>
@@ -796,6 +807,8 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
           entry={entry}
           spinReels={spinReels || vcrPhase === 'playing'}
           interactiveZones={interactiveFocus && tapeExtract > 0.5 && vcrPhase === 'idle'}
+          textureTier={textureTier}
+          loadLabels={loadDetails}
           onCassetteClick={interactiveFocus && vcrPhase === 'idle' ? onCassetteClick : undefined}
           onTextZoneClick={interactiveFocus && vcrPhase === 'idle' ? onTextZoneClick : undefined}
         />

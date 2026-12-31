@@ -2,13 +2,15 @@ import React, { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { TextZoomZone, VhsEntry } from '../../types/vhs';
-import { getVhsSlotTexture } from '../../utils/textureCache';
+import { useVhsSlotTexture } from '../../utils/textureCache';
 import { getCassetteBackPbr, getCassetteFrontPbr } from '../../utils/proceduralPbr';
 
 interface CassetteModelProps {
   entry: VhsEntry;
   spinReels?: boolean;
   interactiveZones?: boolean;
+  textureTier?: 'shelf' | 'full';
+  loadLabels?: boolean;
   onCassetteClick?: () => void;
   onTextZoneClick?: (zone: TextZoomZone) => void;
 }
@@ -318,18 +320,13 @@ export const CassetteModel: React.FC<CassetteModelProps> = ({
   entry,
   spinReels = false,
   interactiveZones = false,
+  textureTier = 'full',
+  loadLabels = true,
   onCassetteClick,
   onTextZoneClick,
 }) => {
-  const faceLabelTex = useMemo(
-    () => getVhsSlotTexture(entry, 'cassetteLabel'),
-    [entry.id, entry.textures.cassetteLabel, entry.updatedAt, entry.title, entry.subtitle, entry.year, entry.palette.primary, entry.palette.accent]
-  );
-
-  const spineLabelTex = useMemo(
-    () => getVhsSlotTexture(entry, 'cassetteSpine'),
-    [entry.id, entry.textures.cassetteSpine, entry.updatedAt, entry.title, entry.year, entry.palette.primary, entry.palette.accent]
-  );
+  const faceLabelTex = useVhsSlotTexture(entry, 'cassetteLabel', 0.72, textureTier, loadLabels);
+  const spineLabelTex = useVhsSlotTexture(entry, 'cassetteSpine', 0.72, textureTier, loadLabels);
 
   const dustFlapTextTex = useMemo(() => makeDustFlapTextTexture(), []);
   const frontPbr = useMemo(() => getCassetteFrontPbr(8), []);
@@ -416,10 +413,10 @@ export const CassetteModel: React.FC<CassetteModelProps> = ({
         roughnessMap: frontPbr.roughnessMap,
         normalMap: frontPbr.normalMap,
         normalScale: new THREE.Vector2(0.55, 0.55),
-        roughness: 0.62,
+        roughness: 0.32,
         metalness: 0.08,
-        clearcoat: 0.16,
-        clearcoatRoughness: 0.42,
+        clearcoat: 0.42,
+        clearcoatRoughness: 0.24,
       }),
     [frontPbr]
   );
@@ -431,10 +428,10 @@ export const CassetteModel: React.FC<CassetteModelProps> = ({
         roughnessMap: backPbr.roughnessMap,
         normalMap: backPbr.normalMap,
         normalScale: new THREE.Vector2(0.85, 0.85),
-        roughness: 0.66,
+        roughness: 0.34,
         metalness: 0.08,
-        clearcoat: 0.14,
-        clearcoatRoughness: 0.44,
+        clearcoat: 0.36,
+        clearcoatRoughness: 0.28,
       }),
     [backPbr]
   );
@@ -443,10 +440,10 @@ export const CassetteModel: React.FC<CassetteModelProps> = ({
     () =>
       new THREE.MeshPhysicalMaterial({
         color: '#202124',
-        roughness: 0.56,
-        metalness: 0.1,
-        clearcoat: 0.18,
-        clearcoatRoughness: 0.42,
+        roughness: 0.32,
+        metalness: 0.08,
+        clearcoat: 0.42,
+        clearcoatRoughness: 0.24,
       }),
     []
   );
@@ -603,7 +600,7 @@ export const CassetteModel: React.FC<CassetteModelProps> = ({
           }}
         >
           <planeGeometry args={[0.618, 0.372]} />
-          <meshStandardMaterial map={faceLabelTex} roughness={0.85} metalness={0.0} color="#ffffff" />
+          <meshStandardMaterial map={faceLabelTex} roughness={0.65} metalness={0.0} color="#ffffff" />
         </mesh>
       </group>
 
@@ -629,7 +626,7 @@ export const CassetteModel: React.FC<CassetteModelProps> = ({
           }}
         >
           <planeGeometry args={[SHELL_W - 0.34, SHELL_D - 0.044]} />
-          <meshStandardMaterial map={spineLabelTex} roughness={0.82} metalness={0.0} color="#ffffff" />
+          <meshStandardMaterial map={spineLabelTex} roughness={0.65} metalness={0.0} color="#ffffff" />
         </mesh>
         {[-0.8, -0.76, -0.72, 0.72, 0.76, 0.8].map((rx, idx) => (
           <mesh key={`grip-${idx}`} position={[rx, -0.003, 0]}>
