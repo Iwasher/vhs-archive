@@ -2,7 +2,16 @@ import path from 'path';
 import fs from 'fs';
 import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from 'electron';
 import { ASSET_PROTOCOL, LocalStorageManager } from './storage';
+import {
+  buildMediaUrl,
+  MEDIA_PROTOCOL,
+  registerMediaProtocol,
+  TrailerCacheService,
+} from './trailerCache';
+import { scanSeriesFolder } from './seriesScanner';
 import type { ArchiveDatabase } from './types';
+
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -16,10 +25,22 @@ protocol.registerSchemesAsPrivileged([
       stream: true,
     },
   },
+  {
+    scheme: MEDIA_PROTOCOL,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      bypassCSP: false,
+      stream: true,
+    },
+  },
 ]);
 
 let mainWindow: BrowserWindow | null = null;
 let storage: LocalStorageManager;
+let trailerCache: TrailerCacheService;
 
 const MIME_BY_EXT: Record<string, string> = {
   '.png': 'image/png',
@@ -63,6 +84,7 @@ function registerIpcHandlers(): void {
     userDataPath: storage.userDataPath,
     assetsPath: storage.assetsPath,
     databasePath: storage.databasePath,
+    trailerCacheDir: trailerCache.resolveCacheDir(),
     isElectron: true,
   }));
 
@@ -191,6 +213,48 @@ function registerIpcHandlers(): void {
       app.quit();
     }, 60);
   });
+
+  ipcMain.handle(
+    'trailer:cache',
+    (
+      _event,
+      payload: {
+        entryId: string;
+        url: string;
+        cacheDir?: string;
+        priority?: boolean;
+        force?: boolean;
+      }
+    ) => {
+      return trailerCache.cacheTrailer(payload);
+    }
+  );
+
+  ipcMain.handle(
+    'trailer:cacheAll',
+    (
+      _event,
+      payload: {
+        entries: Array<{ id: string; trailerUrl?: string; cachedTrailerPath?: string }>;
+        cacheDir?: string;
+      }
+    ) => {
+      return trailerCache.cacheAllTrailers(payload.entries || [], payload.cacheDir);
+    }
+  );
+
+  ipcMain.handle('trailer:getState', () => trailerCache.getState());
+
+  ipcMain.handle('trailer:resolveUrl', (_event, filePath: string) => {
+    if (!filePath || !trailerCache.isCachedFileValid(filePath)) {
+      return { exists: false };
+    }
+    return { exists: true, mediaUrl: buildMediaUrl(filePath) };
+  });
+
+  ipcMain.handle('series:scanFolder', (_event, folderPath: string) => {
+    return scanSeriesFolder(folderPath);
+  });
 }
 
 function createWindow(): void {
@@ -237,7 +301,9 @@ function createWindow(): void {
 
 app.whenReady().then(() => {
   storage = new LocalStorageManager();
+  trailerCache = new TrailerCacheService(() => mainWindow);
   registerAssetProtocol();
+  registerMediaProtocol();
   registerIpcHandlers();
   createWindow();
 

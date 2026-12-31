@@ -4,6 +4,10 @@ import type {
   ArchiveDatabase,
   ExportImportResult,
   SaveAssetResult,
+  TrailerCachedEvent,
+  TrailerCacheResult,
+  TrailerCacheState,
+  VhsSeason,
 } from './types';
 
 const vhsApi = {
@@ -27,6 +31,32 @@ const vhsApi = {
   openUserDataFolder: (): Promise<void> => ipcRenderer.invoke('shell:openUserData'),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('shell:openExternal', url),
   quitApp: (): Promise<void> => ipcRenderer.invoke('app:quit'),
+  cacheTrailer: (payload: {
+    entryId: string;
+    url: string;
+    cacheDir?: string;
+    priority?: boolean;
+    force?: boolean;
+  }): Promise<TrailerCacheResult> => ipcRenderer.invoke('trailer:cache', payload),
+  cacheAllTrailers: (payload: {
+    entries: Array<{ id: string; trailerUrl?: string; cachedTrailerPath?: string }>;
+    cacheDir?: string;
+  }): Promise<TrailerCacheState> => ipcRenderer.invoke('trailer:cacheAll', payload),
+  getTrailerCacheState: (): Promise<TrailerCacheState> => ipcRenderer.invoke('trailer:getState'),
+  resolveCachedTrailerUrl: (filePath: string): Promise<{ exists: boolean; mediaUrl?: string }> =>
+    ipcRenderer.invoke('trailer:resolveUrl', filePath),
+  scanSeriesFolder: (folderPath: string): Promise<VhsSeason[]> =>
+    ipcRenderer.invoke('series:scanFolder', folderPath),
+  onTrailerProgress: (cb: (state: TrailerCacheState) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: TrailerCacheState) => cb(state);
+    ipcRenderer.on('trailer:progress', handler);
+    return () => ipcRenderer.removeListener('trailer:progress', handler);
+  },
+  onTrailerCached: (cb: (ev: TrailerCachedEvent) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, ev: TrailerCachedEvent) => cb(ev);
+    ipcRenderer.on('trailer:cached', handler);
+    return () => ipcRenderer.removeListener('trailer:cached', handler);
+  },
 };
 
 contextBridge.exposeInMainWorld('vhsApi', vhsApi);

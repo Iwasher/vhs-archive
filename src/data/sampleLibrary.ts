@@ -12,9 +12,11 @@ export const DEFAULT_SETTINGS: ArchiveSettings = {
   categories: ['1950s', '1960s', '1970s', '1980s', '1990s–00s'],
   defaultCaseStyle: 'slipcase',
   shelfViewMode: 'shelf',
-  enableParallax: true,
+  enableParallax: false,
   enablePlayAnimation: true,
   wearLevel: 0.72,
+  trailerCacheDir: 'B:\\Trailers',
+  scrollSpeed: 1.0,
 };
 
 export const SAMPLE_ENTRIES: VhsEntry[] = [

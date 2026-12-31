@@ -4,15 +4,24 @@ import type {
   ArchiveDatabase,
   ArchiveSettings,
   TextZoomZone,
+  TrailerCacheState,
   VhsEntry,
 } from './types/vhs';
 import {
+  cacheAllTrailers,
+  cacheTrailer,
   exportLibrary,
+  getTrailerCacheState,
   importLibrary,
+  isElectronEnv,
   loadDatabase,
+  onTrailerCached,
+  onTrailerProgress,
   openLocalPath,
   quitApp,
+  resolveCachedTrailerUrl,
   saveDatabase,
+  scanSeriesFolder,
   showInFolder,
 } from './utils/storageBridge';
 import { importZipPack } from './utils/zipPack';
@@ -45,6 +54,8 @@ interface ToastState {
 
 const ArchiveApp: React.FC = () => {
   const [db, setDb] = useState<ArchiveDatabase>(() => createInitialDatabase());
+  const dbRef = useRef<ArchiveDatabase>(db);
+  dbRef.current = db;
   const [hydrated, setHydrated] = useState(false);
 
   const [activeCategory, setActiveCategory] = useState<string>('ALL');
@@ -52,6 +63,10 @@ const ArchiveApp: React.FC = () => {
 
   // Sound FX state (Web Audio API, persisted in localStorage)
   const [soundMuted, setSoundMuted] = useState<boolean>(() => isSoundMuted());
+
+  // Trailer cache state (yt-dlp background queue + resolved vhs-media:// URLs)
+  const [trailerCacheState, setTrailerCacheState] = useState<TrailerCacheState | null>(null);
+  const [cachedMediaUrls, setCachedMediaUrls] = useState<Record<string, string>>({});
 
   // Focus Mode state
   const [focusedId, setFocusedId] = useState<string | null>(null);
@@ -79,7 +94,17 @@ const ArchiveApp: React.FC = () => {
     setToast({ message, tone });
     window.setTimeout(() => {
       setToast((prev) => (prev?.message === message ? null : prev));
-    }, 3600);
+    }, 4200);
+  }, []);
+
+  const persistDb = useCallback(async (next: ArchiveDatabase) => {
+    const sortedNext: ArchiveDatabase = {
+      ...next,
+      entries: sortEntriesByYear(next.entries),
+    };
+    dbRef.current = sortedNext;
+    setDb(sortedNext);
+    await saveDatabase(sortedNext);
   }, []);
 
   // Lazily prime Web Audio API on first user gesture
@@ -97,6 +122,37 @@ const ArchiveApp: React.FC = () => {
     };
   }, []);
 
+  // Subscribe to Electron yt-dlp trailer cache progress & completion events
+  useEffect(() => {
+    if (!isElectronEnv()) return;
+    void getTrailerCacheState().then(setTrailerCacheState);
+
+    const offProgress = onTrailerProgress((state) => {
+      setTrailerCacheState(state);
+    });
+
+    const offCached = onTrailerCached((ev) => {
+      if (ev.localPath && ev.mediaUrl) {
+        setCachedMediaUrls((prev) => ({ ...prev, [ev.entryId]: ev.mediaUrl! }));
+        const current = dbRef.current;
+        const idx = current.entries.findIndex((e) => e.id === ev.entryId);
+        if (idx >= 0 && current.entries[idx].cachedTrailerPath !== ev.localPath) {
+          const nextEntries = current.entries.map((e) =>
+            e.id === ev.entryId ? { ...e, cachedTrailerPath: ev.localPath } : e
+          );
+          void persistDb({ ...current, entries: nextEntries });
+        }
+      } else if (ev.error) {
+        notify(ev.error, 'error');
+      }
+    });
+
+    return () => {
+      offProgress();
+      offCached();
+    };
+  }, [persistDb, notify]);
+
   useEffect(() => {
     void loadDatabase().then((loaded) => {
       const mergedSettings: ArchiveSettings = {
@@ -104,9 +160,13 @@ const ArchiveApp: React.FC = () => {
         ...loaded.settings,
         shelfViewMode: 'shelf',
         enableParallax: false,
+        trailerCacheDir: loaded.settings?.trailerCacheDir || 'B:\\Trailers',
+        scrollSpeed: loaded.settings?.scrollSpeed ?? 1.0,
       };
       const sortedEntries = sortEntriesByYear(loaded.entries);
-      setDb({ ...loaded, settings: mergedSettings, entries: sortedEntries });
+      const nextDb = { ...loaded, settings: mergedSettings, entries: sortedEntries };
+      dbRef.current = nextDb;
+      setDb(nextDb);
       const heroIdx = sortedEntries.findIndex((e) => e.id === 'vhs-throne-of-blood-1957');
       if (heroIdx >= 0) setActiveIndex(heroIdx);
       else setActiveIndex(0);
@@ -114,15 +174,6 @@ const ArchiveApp: React.FC = () => {
     });
     return () => clearVcrTimers();
   }, [clearVcrTimers]);
-
-  const persistDb = useCallback(async (next: ArchiveDatabase) => {
-    const sortedNext: ArchiveDatabase = {
-      ...next,
-      entries: sortEntriesByYear(next.entries),
-    };
-    setDb(sortedNext);
-    await saveDatabase(sortedNext);
-  }, []);
 
   const handleToggleMute = useCallback(() => {
     primeSoundEngine();
@@ -146,11 +197,92 @@ const ArchiveApp: React.FC = () => {
     [db.entries, focusedId]
   );
 
+  const totalWithRemoteTrailer = useMemo(
+    () =>
+      db.entries.filter((e) => Boolean(e.trailerUrl && /^https?:\/\//i.test(e.trailerUrl.trim())))
+        .length,
+    [db.entries]
+  );
+
+  const cachedCount = useMemo(
+    () =>
+      db.entries.filter(
+        (e) =>
+          Boolean(e.trailerUrl && /^https?:\/\//i.test(e.trailerUrl.trim())) &&
+          Boolean(e.cachedTrailerPath || cachedMediaUrls[e.id])
+      ).length,
+    [db.entries, cachedMediaUrls]
+  );
+
   const handleSelectCategory = (cat: string) => {
     setActiveCategory(cat);
     setActiveIndex(0);
     playShelfTick();
   };
+
+  const handleRefetchTrailer = useCallback(
+    (entryId: string, url: string) => {
+      if (!isElectronEnv()) {
+        notify('yt-dlp trailer caching requires the packaged Electron desktop app.', 'error');
+        return;
+      }
+      setCachedMediaUrls((prev) => {
+        const next = { ...prev };
+        delete next[entryId];
+        return next;
+      });
+      notify('Re-fetching trailer via yt-dlp…');
+      void cacheTrailer({
+        entryId,
+        url,
+        cacheDir: dbRef.current.settings.trailerCacheDir,
+        priority: true,
+        force: true,
+      }).then((res) => {
+        if (!res.ok && res.error) notify(res.error, 'error');
+      });
+    },
+    [notify]
+  );
+
+  const handleSyncAllTrailers = useCallback(
+    (cacheDirOverride?: string) => {
+      if (!isElectronEnv()) {
+        notify('yt-dlp trailer caching requires the packaged Electron desktop app.', 'error');
+        return;
+      }
+      const targetDir = cacheDirOverride?.trim() || dbRef.current.settings.trailerCacheDir;
+      void cacheAllTrailers({
+        entries: dbRef.current.entries.map((e) => ({
+          id: e.id,
+          trailerUrl: e.trailerUrl,
+          cachedTrailerPath: e.cachedTrailerPath,
+        })),
+        cacheDir: targetDir,
+      }).then((state) => {
+        setTrailerCacheState(state);
+        if (state.active.length === 0 && state.queued.length === 0) {
+          notify('All remote trailers are already cached.');
+        } else {
+          notify(`Caching ${state.total} trailer(s) in background…`);
+        }
+      });
+    },
+    [notify]
+  );
+
+  const handleSelectEpisode = useCallback(
+    (entryId: string, episodeCode: string) => {
+      const current = dbRef.current;
+      const target = current.entries.find((e) => e.id === entryId);
+      if (!target || target.lastEpisodeCode === episodeCode) return;
+      const nextEntries = current.entries.map((e) =>
+        e.id === entryId ? { ...e, lastEpisodeCode: episodeCode } : e
+      );
+      void persistDb({ ...current, entries: nextEntries });
+    },
+    [persistDb]
+  );
 
   const enterFocus = useCallback(
     (entry: VhsEntry) => {
@@ -161,8 +293,47 @@ const ArchiveApp: React.FC = () => {
       setZoomZone(null);
       setInfoOpen(false);
       setVcrPhase('idle');
+
+      // On-demand priority trailer caching & local series folder discovery (Electron only)
+      if (isElectronEnv()) {
+        if (entry.localPathType === 'folder' && entry.localPath && !entry.seasons?.length) {
+          void scanSeriesFolder(entry.localPath).then((seasons) => {
+            if (seasons.length > 0) {
+              const current = dbRef.current;
+              const nextEntries = current.entries.map((e) =>
+                e.id === entry.id ? { ...e, seasons } : e
+              );
+              void persistDb({ ...current, entries: nextEntries });
+            }
+          });
+        }
+
+        const remoteUrl = entry.trailerUrl?.trim();
+        const isHttp = Boolean(remoteUrl && /^https?:\/\//i.test(remoteUrl));
+        if (entry.cachedTrailerPath) {
+          void resolveCachedTrailerUrl(entry.cachedTrailerPath).then((res) => {
+            if (res.exists && res.mediaUrl) {
+              setCachedMediaUrls((prev) => ({ ...prev, [entry.id]: res.mediaUrl! }));
+            } else if (isHttp && remoteUrl) {
+              void cacheTrailer({
+                entryId: entry.id,
+                url: remoteUrl,
+                cacheDir: dbRef.current.settings.trailerCacheDir,
+                priority: true,
+              });
+            }
+          });
+        } else if (isHttp && remoteUrl) {
+          void cacheTrailer({
+            entryId: entry.id,
+            url: remoteUrl,
+            cacheDir: dbRef.current.settings.trailerCacheDir,
+            priority: true,
+          });
+        }
+      }
     },
-    [clearVcrTimers]
+    [clearVcrTimers, persistDb]
   );
 
   const exitFocus = useCallback(() => {
@@ -175,40 +346,48 @@ const ArchiveApp: React.FC = () => {
     setVcrPhase('idle');
   }, [clearVcrTimers]);
 
-  // Choreographed 3D VCR insertion sequence
-  const handlePlayInVcr = useCallback(() => {
-    if (!focusedEntry || vcrPhase !== 'idle') return;
-    clearVcrTimers();
-    playVcrLoad();
-    setInfoOpen(false);
-    setZoomZone(null);
-    setFocusStep(1);
-    setVcrPhase('eject');
+  // Choreographed 3D VCR insertion sequence (supports single-file movies & TV episodes)
+  const handlePlayInVcr = useCallback(
+    (episodeOverride?: { code: string; localPath: string; title: string }) => {
+      if (!focusedEntry || vcrPhase !== 'idle') return;
+      clearVcrTimers();
+      playVcrLoad();
+      setInfoOpen(false);
+      setZoomZone(null);
+      setFocusStep(1);
+      setVcrPhase('eject');
 
-    const t1 = window.setTimeout(() => setVcrPhase('align'), 650);
-    const t2 = window.setTimeout(() => setVcrPhase('insert'), 1380);
-    const t3 = window.setTimeout(() => {
-      setVcrPhase('playing');
-      if (focusedEntry.localPath) {
-        void openLocalPath(focusedEntry.localPath).then((res) => {
-          if (!res.ok) {
-            notify(res.error || 'Could not launch linked file', 'error');
-          } else {
-            notify(`Playing ${focusedEntry.title} — closing launcher…`);
-            // Minimal delay guarantees OS shell handoff completes cleanly before app exits
-            const tQuit = window.setTimeout(() => {
-              void quitApp();
-            }, 480);
-            vcrTimersRef.current.push(tQuit);
-          }
-        });
-      } else {
-        notify(`Loaded "${focusedEntry.title}" into VCR (link a local file to launch & auto-close)`);
-      }
-    }, 2160);
+      const launchPath = episodeOverride?.localPath || focusedEntry.localPath;
+      const playLabel = episodeOverride
+        ? `${focusedEntry.title} ${episodeOverride.code}`
+        : focusedEntry.title;
 
-    vcrTimersRef.current = [t1, t2, t3];
-  }, [focusedEntry, vcrPhase, clearVcrTimers, notify]);
+      const t1 = window.setTimeout(() => setVcrPhase('align'), 650);
+      const t2 = window.setTimeout(() => setVcrPhase('insert'), 1380);
+      const t3 = window.setTimeout(() => {
+        setVcrPhase('playing');
+        if (launchPath) {
+          void openLocalPath(launchPath).then((res) => {
+            if (!res.ok) {
+              notify(res.error || 'Could not launch linked file', 'error');
+            } else {
+              notify(`Playing ${playLabel} — closing launcher…`);
+              // Minimal delay guarantees OS shell handoff completes cleanly before app exits
+              const tQuit = window.setTimeout(() => {
+                void quitApp();
+              }, 480);
+              vcrTimersRef.current.push(tQuit);
+            }
+          });
+        } else {
+          notify(`Loaded "${playLabel}" into VCR (link a local file to launch & auto-close)`);
+        }
+      }, 2160);
+
+      vcrTimersRef.current = [t1, t2, t3];
+    },
+    [focusedEntry, vcrPhase, clearVcrTimers, notify]
+  );
 
   const handleEjectVcr = useCallback(() => {
     clearVcrTimers();
@@ -333,10 +512,29 @@ const ArchiveApp: React.FC = () => {
 
   const handleSaveEntry = (entry: VhsEntry) => {
     invalidateEntryTextures(entry.id);
-    const exists = db.entries.some((e) => e.id === entry.id);
+    const prevEntry = db.entries.find((e) => e.id === entry.id);
+    const exists = Boolean(prevEntry);
+    const trailerChanged =
+      (prevEntry?.trailerUrl?.trim() || '') !== (entry.trailerUrl?.trim() || '');
+    const folderChanged =
+      entry.localPathType === 'folder' &&
+      ((prevEntry?.localPath || '') !== entry.localPath || prevEntry?.localPathType !== 'folder');
+
+    const cleanedEntry: VhsEntry = trailerChanged
+      ? { ...entry, cachedTrailerPath: undefined }
+      : entry;
+
+    if (trailerChanged) {
+      setCachedMediaUrls((prev) => {
+        const next = { ...prev };
+        delete next[entry.id];
+        return next;
+      });
+    }
+
     const rawEntries = exists
-      ? db.entries.map((e) => (e.id === entry.id ? entry : e))
-      : [...db.entries, entry];
+      ? db.entries.map((e) => (e.id === entry.id ? cleanedEntry : e))
+      : [...db.entries, cleanedEntry];
     const sorted = sortEntriesByYear(rawEntries);
     void persistDb({ ...db, entries: sorted });
     setEditorOpen(false);
@@ -346,6 +544,31 @@ const ArchiveApp: React.FC = () => {
       setActiveCategory('ALL');
       const idx = sorted.findIndex((e) => e.id === entry.id);
       setActiveIndex(idx >= 0 ? idx : 0);
+    }
+
+    // Automatic background triggers on save (Electron only)
+    if (isElectronEnv()) {
+      const remoteUrl = cleanedEntry.trailerUrl?.trim();
+      if (remoteUrl && /^https?:\/\//i.test(remoteUrl) && (trailerChanged || !cleanedEntry.cachedTrailerPath)) {
+        void cacheTrailer({
+          entryId: cleanedEntry.id,
+          url: remoteUrl,
+          cacheDir: dbRef.current.settings.trailerCacheDir,
+          priority: false,
+          force: trailerChanged,
+        });
+      }
+      if (folderChanged && cleanedEntry.localPath && !cleanedEntry.seasons?.length) {
+        void scanSeriesFolder(cleanedEntry.localPath).then((seasons) => {
+          if (seasons.length > 0) {
+            const current = dbRef.current;
+            const nextEntries = current.entries.map((e) =>
+              e.id === cleanedEntry.id ? { ...e, seasons } : e
+            );
+            void persistDb({ ...current, entries: nextEntries });
+          }
+        });
+      }
     }
   };
 
@@ -360,7 +583,15 @@ const ArchiveApp: React.FC = () => {
   };
 
   const handleSaveSettings = (settings: ArchiveSettings) => {
-    void persistDb({ ...db, settings: { ...settings, enableParallax: false } });
+    void persistDb({
+      ...db,
+      settings: {
+        ...settings,
+        enableParallax: false,
+        trailerCacheDir: settings.trailerCacheDir?.trim() || 'B:\\Trailers',
+        scrollSpeed: Math.max(0.25, Math.min(3.0, settings.scrollSpeed ?? 1.0)),
+      },
+    });
     setSettingsOpen(false);
     notify('Archive settings updated');
   };
@@ -398,6 +629,31 @@ const ArchiveApp: React.FC = () => {
       setActiveIndex(0);
       setSettingsOpen(false);
       notify(`Zip imported: ${res.addedCount} added, ${res.updatedCount} updated`);
+
+      // Automatic background yt-dlp caching + folder scanning after .zip import (Electron only)
+      if (isElectronEnv()) {
+        void cacheAllTrailers({
+          entries: sortedEntries.map((e) => ({
+            id: e.id,
+            trailerUrl: e.trailerUrl,
+            cachedTrailerPath: e.cachedTrailerPath,
+          })),
+          cacheDir: res.database.settings.trailerCacheDir || dbRef.current.settings.trailerCacheDir,
+        });
+        for (const e of sortedEntries) {
+          if (e.localPathType === 'folder' && e.localPath && !e.seasons?.length) {
+            void scanSeriesFolder(e.localPath).then((seasons) => {
+              if (seasons.length > 0) {
+                const current = dbRef.current;
+                const nextEntries = current.entries.map((item) =>
+                  item.id === e.id ? { ...item, seasons } : item
+                );
+                void persistDb({ ...current, entries: nextEntries });
+              }
+            });
+          }
+        }
+      }
     } else {
       notify(res.error || 'Zip import failed', 'error');
     }
@@ -423,6 +679,7 @@ const ArchiveApp: React.FC = () => {
             entries={filteredEntries}
             activeIndex={clampedIndex}
             wearLevel={db.settings.wearLevel}
+            scrollSpeed={db.settings.scrollSpeed ?? 1.0}
             focusedId={focusedId}
             focusStep={focusStep}
             zoomZone={zoomZone}
@@ -499,6 +756,10 @@ const ArchiveApp: React.FC = () => {
             vcrPhase={vcrPhase}
             infoOpen={infoOpen}
             soundMuted={soundMuted}
+            cachedMediaUrl={cachedMediaUrls[focusedEntry.id]}
+            trailerStatus={trailerCacheState?.statuses[focusedEntry.id]}
+            onRefetchTrailer={handleRefetchTrailer}
+            onSelectEpisode={handleSelectEpisode}
             onToggleMute={handleToggleMute}
             onToggleInfo={() => setInfoOpen((o) => !o)}
             onPlayVcr={handlePlayInVcr}
@@ -525,11 +786,16 @@ const ArchiveApp: React.FC = () => {
             setEditingEntry(null);
           }}
           onSave={handleSaveEntry}
+          onRefetchTrailer={handleRefetchTrailer}
         />
 
         <SettingsModal
           open={settingsOpen}
           settings={db.settings}
+          trailerCacheState={trailerCacheState}
+          cachedCount={cachedCount}
+          totalWithRemoteTrailer={totalWithRemoteTrailer}
+          onSyncAllTrailers={handleSyncAllTrailers}
           onClose={() => setSettingsOpen(false)}
           onSave={handleSaveSettings}
           onExport={handleExport}

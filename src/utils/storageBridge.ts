@@ -203,3 +203,90 @@ export async function quitApp(): Promise<void> {
     // Ignore in sandboxed browser tabs
   }
 }
+
+export async function cacheTrailer(payload: {
+  entryId: string;
+  url: string;
+  cacheDir?: string;
+  priority?: boolean;
+  force?: boolean;
+}): Promise<import('../types/vhs').TrailerCacheResult> {
+  if (window.vhsApi?.cacheTrailer) {
+    return window.vhsApi.cacheTrailer(payload);
+  }
+  return {
+    ok: false,
+    entryId: payload.entryId,
+    error: 'Local yt-dlp trailer caching requires the packaged Electron desktop app.',
+  };
+}
+
+export async function cacheAllTrailers(payload: {
+  entries: Array<{ id: string; trailerUrl?: string; cachedTrailerPath?: string }>;
+  cacheDir?: string;
+}): Promise<import('../types/vhs').TrailerCacheState> {
+  if (window.vhsApi?.cacheAllTrailers) {
+    return window.vhsApi.cacheAllTrailers(payload);
+  }
+  return {
+    active: [],
+    queued: [],
+    completed: 0,
+    total: 0,
+    failed: {},
+    statuses: {},
+    resolvedCacheDir: payload.cacheDir || 'B:\\Trailers',
+  };
+}
+
+export async function getTrailerCacheState(): Promise<import('../types/vhs').TrailerCacheState> {
+  if (window.vhsApi?.getTrailerCacheState) {
+    return window.vhsApi.getTrailerCacheState();
+  }
+  return {
+    active: [],
+    queued: [],
+    completed: 0,
+    total: 0,
+    failed: {},
+    statuses: {},
+    resolvedCacheDir: 'B:\\Trailers',
+  };
+}
+
+export async function resolveCachedTrailerUrl(
+  filePath?: string
+): Promise<{ exists: boolean; mediaUrl?: string }> {
+  if (!filePath) return { exists: false };
+  if (window.vhsApi?.resolveCachedTrailerUrl) {
+    return window.vhsApi.resolveCachedTrailerUrl(filePath);
+  }
+  return { exists: false };
+}
+
+export async function scanSeriesFolder(
+  folderPath: string
+): Promise<import('../types/vhs').VhsSeason[]> {
+  if (window.vhsApi?.scanSeriesFolder) {
+    return window.vhsApi.scanSeriesFolder(folderPath);
+  }
+  return [];
+}
+
+export function onTrailerProgress(
+  cb: (state: import('../types/vhs').TrailerCacheState) => void
+): () => void {
+  if (window.vhsApi?.onTrailerProgress) {
+    return window.vhsApi.onTrailerProgress(cb);
+  }
+  return () => {};
+}
+
+export function onTrailerCached(
+  cb: (ev: import('../types/vhs').TrailerCachedEvent) => void
+): () => void {
+  if (window.vhsApi?.onTrailerCached) {
+    return window.vhsApi.onTrailerCached(cb);
+  }
+  return () => {};
+}

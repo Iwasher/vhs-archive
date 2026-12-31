@@ -18,6 +18,7 @@ interface AddEditModalProps {
   wearLevel: number;
   onClose: () => void;
   onSave: (entry: VhsEntry) => void;
+  onRefetchTrailer?: (entryId: string, url: string) => void;
 }
 
 const PALETTE_PRESETS: { name: string; palette: VhsPalette }[] = [
@@ -90,6 +91,7 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
   wearLevel,
   onClose,
   onSave,
+  onRefetchTrailer,
 }) => {
   const [draft, setDraft] = useState<VhsEntry>(() =>
     initialEntry ? { ...initialEntry } : createEmptyEntry(categories, defaultCaseStyle)
@@ -350,8 +352,19 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
                       className="gallery-input flex-1 font-mono text-[11px]"
                       value={draft.trailerUrl || ''}
                       onChange={(e) => setDraft({ ...draft, trailerUrl: e.target.value })}
-                      placeholder="https://www.youtube.com/watch?v=... or local video file"
+                      placeholder="https://www.youtube.com/watch?v=... or TikTok URL / local file"
                     />
+                    {/^https?:\/\//i.test((draft.trailerUrl || '').trim()) && draft.id && (
+                      <button
+                        type="button"
+                        onClick={() => onRefetchTrailer?.(draft.id, draft.trailerUrl!.trim())}
+                        className="gallery-btn flex shrink-0 items-center justify-center gap-1.5"
+                        title="Re-fetch and re-cache trailer via yt-dlp"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        Re-fetch
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => void handlePickTrailerFile()}

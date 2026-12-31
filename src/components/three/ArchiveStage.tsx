@@ -17,6 +17,8 @@ export interface ArchiveStageProps {
   entries: VhsEntry[];
   activeIndex: number;
   wearLevel: number;
+  /** Wheel scroll velocity multiplier (0.25x to 3.0x, default 1.0x) */
+  scrollSpeed?: number;
   /** null = Browse Shelf mode, string = Focus Mode on that entry ID */
   focusedId: string | null;
   /** 0 = closed, 1 = top flap/lid open + peek, 2 = box exited completely & bare horizontal tape centered */
@@ -479,8 +481,10 @@ export const ArchiveStage: React.FC<ArchiveStageProps> = (props) => {
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     if (props.focusedId || props.entries.length === 0) return;
+    if (e.target instanceof Element && e.target.closest('[data-scroll-isolated]')) return;
+    const speed = THREE.MathUtils.clamp(props.scrollSpeed ?? 1.0, 0.25, 3.0);
     const rawDelta = Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
-    const step = THREE.MathUtils.clamp(rawDelta / 180, -1.25, 1.25);
+    const step = THREE.MathUtils.clamp((rawDelta / 180) * speed, -2.5, 2.5);
     const maxIdx = Math.max(0, props.entries.length - 1);
     targetScrollRef.current = THREE.MathUtils.clamp(targetScrollRef.current + step, 0, maxIdx);
 

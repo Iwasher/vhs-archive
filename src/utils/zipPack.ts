@@ -53,6 +53,17 @@ export interface ZipManifestEntry {
   localPathType?: 'file' | 'folder';
   extraLinks?: VhsExtraLink[];
   assets?: ZipManifestAssetMap;
+  /** Optional TV series seasons & episodes array */
+  seasons?: Array<{
+    seasonNumber: number;
+    episodes: Array<{
+      episodeNumber: number;
+      title: string;
+      runtime?: string;
+      localPath: string;
+      thumbnail?: string;
+    }>;
+  }>;
   /** Optional relative folder prefix (rarely needed; auto-resolved relative to manifest.json) */
   playAnimation?: boolean;
 }
@@ -326,6 +337,43 @@ export async function importZipPack(
         paper: raw.palette?.paper || '#ded5c5',
       };
 
+      const parsedSeasons: Array<{
+        seasonNumber: number;
+        episodes: Array<{
+          episodeNumber: number;
+          title: string;
+          runtime?: string;
+          localPath: string;
+          thumbnail?: string;
+        }>;
+      }> = [];
+      if (Array.isArray(raw.seasons)) {
+        for (const s of raw.seasons) {
+          if (!s || typeof s.seasonNumber !== 'number' || !Array.isArray(s.episodes)) continue;
+          const episodes = [];
+          for (const ep of s.episodes) {
+            if (!ep || typeof ep.episodeNumber !== 'number' || !ep.title) continue;
+            let thumbUrl = ep.thumbnail;
+            if (thumbUrl && !/^(https?:|data:|vhs-asset:|vhs-media:|file:)/i.test(thumbUrl)) {
+              const savedThumb = await resolveAndSaveZipImage(zip, thumbUrl, basePrefix);
+              if (savedThumb) thumbUrl = savedThumb;
+            }
+            episodes.push({
+              episodeNumber: ep.episodeNumber,
+              title: String(ep.title),
+              runtime: ep.runtime ? String(ep.runtime) : undefined,
+              localPath: ep.localPath ? String(ep.localPath) : '',
+              thumbnail: thumbUrl,
+            });
+          }
+          if (episodes.length > 0) {
+            episodes.sort((a, b) => a.episodeNumber - b.episodeNumber);
+            parsedSeasons.push({ seasonNumber: s.seasonNumber, episodes });
+          }
+        }
+        parsedSeasons.sort((a, b) => a.seasonNumber - b.seasonNumber);
+      }
+
       const entry: VhsEntry = {
         id: slugId,
         title: raw.title.trim(),
@@ -347,6 +395,7 @@ export async function importZipPack(
         logoDecalUrl,
         albumImages: albumImages.length > 0 ? albumImages : undefined,
         extraLinks: raw.links?.extraLinks ?? raw.extraLinks ?? [],
+        seasons: parsedSeasons.length > 0 ? parsedSeasons : undefined,
         caseStyle,
         palette,
         textures,

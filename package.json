@@ -1,7 +1,7 @@
 {
   "name": "vhs-archive",
   "productName": "VHS Archive",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "3D Interactive VHS Archive & Local File Manager",
   "main": "dist-electron/main.js",
   "author": "VHS Archive Studio",

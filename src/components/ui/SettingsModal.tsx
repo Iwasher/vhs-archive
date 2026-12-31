@@ -7,23 +7,30 @@ import {
   Download,
   FileArchive,
   FolderOpen,
+  HardDrive,
   Plus,
+  RefreshCw,
   RotateCcw,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
-import type { AppInfo, ArchiveSettings } from '../../types/vhs';
+import type { AppInfo, ArchiveSettings, TrailerCacheState } from '../../types/vhs';
 import {
   getAppInfo,
   openUserDataFolder,
   pickImageAsset,
+  pickLocalPath,
 } from '../../utils/storageBridge';
 import { AI_PROMPT_SNIPPET, downloadTemplateZipPack } from '../../utils/zipPack';
 
 interface SettingsModalProps {
   open: boolean;
   settings: ArchiveSettings;
+  trailerCacheState: TrailerCacheState | null;
+  cachedCount: number;
+  totalWithRemoteTrailer: number;
+  onSyncAllTrailers: (cacheDir?: string) => void;
   onClose: () => void;
   onSave: (settings: ArchiveSettings) => void;
   onExport: () => Promise<void>;
@@ -34,6 +41,10 @@ interface SettingsModalProps {
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
   settings,
+  trailerCacheState,
+  cachedCount,
+  totalWithRemoteTrailer,
+  onSyncAllTrailers,
   onClose,
   onSave,
   onExport,
@@ -319,6 +330,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="space-y-3">
               <div>
                 <div className="mb-1 flex items-center justify-between text-xs text-white/85">
+                  <span>Mouse Scroll Speed</span>
+                  <span className="font-mono text-[10px] text-white/75" id="label-scroll-speed">
+                    {(draft.scrollSpeed ?? 1.0).toFixed(2)}x
+                  </span>
+                </div>
+                <input
+                  id="slider-scroll-speed"
+                  type="range"
+                  min={0.25}
+                  max={3.0}
+                  step={0.05}
+                  value={draft.scrollSpeed ?? 1.0}
+                  onChange={(e) =>
+                    setDraft({ ...draft, scrollSpeed: parseFloat(e.target.value) })
+                  }
+                  className="w-full accent-white"
+                />
+              </div>
+              <div>
+                <div className="mb-1 flex items-center justify-between text-xs text-white/85">
                   <span>Cardboard edge wear intensity</span>
                   <span className="font-mono text-[10px] text-white/50">
                     {Math.round(draft.wearLevel * 100)}%
@@ -336,6 +367,79 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   className="w-full accent-white"
                 />
               </div>
+            </div>
+          </section>
+
+          {/* Local yt-dlp Trailer Cache */}
+          <section className="border-t border-white/12 pt-5">
+            <h3 className="mb-3 font-mono text-[10px] uppercase tracking-[0.2em] text-white/80">
+              Trailer Cache (yt-dlp)
+            </h3>
+            <div className="space-y-3">
+              <div>
+                <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.16em] text-white/50">
+                  Cache Directory (falls back to AppData/trailers if unavailable)
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    id="input-trailer-cache-dir"
+                    className="gallery-input flex-1 font-mono text-[11px]"
+                    value={draft.trailerCacheDir ?? 'B:\\Trailers'}
+                    onChange={(e) =>
+                      setDraft({ ...draft, trailerCacheDir: e.target.value })
+                    }
+                    placeholder="B:\Trailers"
+                  />
+                  {appInfo?.isElectron && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const dir = await pickLocalPath('folder');
+                        if (dir) setDraft((prev) => ({ ...prev, trailerCacheDir: dir }));
+                      }}
+                      className="gallery-btn flex shrink-0 items-center gap-1.5"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                      Browse
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  id="btn-sync-trailers"
+                  type="button"
+                  onClick={() => onSyncAllTrailers(draft.trailerCacheDir)}
+                  className="gallery-btn flex items-center gap-1.5"
+                >
+                  <RefreshCw
+                    className={[
+                      'h-3.5 w-3.5',
+                      trailerCacheState &&
+                      (trailerCacheState.active.length > 0 ||
+                        trailerCacheState.queued.length > 0)
+                        ? 'animate-spin text-[#f5a64a]'
+                        : '',
+                    ].join(' ')}
+                  />
+                  <span>Sync / Cache Trailers</span>
+                </button>
+
+                <span className="flex items-center gap-1.5 font-mono text-[10px] text-white/55">
+                  <HardDrive className="h-3 w-3 text-white/40" />
+                  {trailerCacheState &&
+                  (trailerCacheState.active.length > 0 ||
+                    trailerCacheState.queued.length > 0)
+                    ? `Caching trailers: ${trailerCacheState.completed}/${trailerCacheState.total}`
+                    : `${cachedCount}/${totalWithRemoteTrailer} cached`}
+                </span>
+              </div>
+              {appInfo?.trailerCacheDir && (
+                <p className="break-all font-mono text-[9px] text-white/38">
+                  Active cache path: {appInfo.trailerCacheDir}
+                </p>
+              )}
             </div>
           </section>
 
