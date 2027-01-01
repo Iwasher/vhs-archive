@@ -28,13 +28,13 @@ export const StudioLighting: React.FC<StudioLightingProps> = ({
       <hemisphereLight args={['#d4e0f0', '#1f1712', isFocus ? 0.34 : 0.28]} />
       <ambientLight intensity={isFocus ? 0.16 : isVcr ? 0.18 : 0.14} color="#efe7dc" />
 
-      {/* 1. Soft warm key DirectionalLight angled from upper-front-left with 2048px soft shadows */}
+      {/* 1. Soft warm key DirectionalLight angled from upper-front-left with soft shadows */}
       <directionalLight
         position={isVcr ? [-2.8, 4.8, 4.4] : [-3.4, 5.2, 4.6]}
         intensity={isFocus ? 2.1 : isVcr ? 1.75 : 2.0}
         color="#ffe4c4"
         castShadow
-        shadow-mapSize={[2048, 2048]}
+        shadow-mapSize={isFocus || isVcr ? [1536, 1536] : [1024, 1024]}
         shadow-camera-near={0.5}
         shadow-camera-far={18}
         shadow-camera-left={-7}
@@ -43,7 +43,7 @@ export const StudioLighting: React.FC<StudioLightingProps> = ({
         shadow-camera-bottom={-5}
         shadow-bias={-0.00035}
         shadow-normalBias={0.025}
-        shadow-radius={3.2}
+        shadow-radius={3.0}
       />
 
       {/* 2. Subtle cool rim DirectionalLight from behind/side catching edges, spine creases & plastic reels */}
@@ -129,7 +129,7 @@ export const StudioLighting: React.FC<StudioLightingProps> = ({
       )}
 
       {/* Controlled low-intensity studio softbox PMREM Environment so metals & acrylic catch crisp glare */}
-      <Environment resolution={256} frames={1} environmentIntensity={0.44}>
+      <Environment resolution={128} frames={1} environmentIntensity={0.44}>
         <Lightformer
           form="rect"
           intensity={3.6}

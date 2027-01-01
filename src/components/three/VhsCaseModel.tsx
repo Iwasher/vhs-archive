@@ -44,13 +44,15 @@ interface VhsCaseModelProps {
   loadDetails?: boolean;
   /** Priority boost for center-viewport shelf tapes during initial async loading */
   loadPriority?: number;
+  /** Skip mounting hidden internal cassette meshes for closed inactive shelf tapes ('none' | 'shelf' | 'full') */
+  cassetteDetail?: 'none' | 'shelf' | 'full';
   onSelect?: () => void;
   onCaseClick?: () => void;
   onCassetteClick?: () => void;
   onTextZoneClick?: (zone: TextZoomZone) => void;
 }
 
-export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
+export const VhsCaseModel: React.FC<VhsCaseModelProps> = React.memo(({
   entry,
   wearLevel = 0.72,
   openProgress = 0,
@@ -64,6 +66,7 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
   textureTier = 'full',
   loadDetails = true,
   loadPriority = 0,
+  cassetteDetail = 'full',
   onSelect,
   onCaseClick,
   onCassetteClick,
@@ -80,6 +83,7 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
   const prevBoxExitedRef = useRef(false);
   const currentTint = useRef(new THREE.Color('#ffffff'));
   const targetTintColor = useMemo(() => new THREE.Color(), []);
+  const tintSettledRef = useRef(true);
 
   const frontTex = useVhsSlotTexture(entry, 'frontCover', wearLevel, textureTier, true, loadPriority);
   const backTex = useVhsSlotTexture(entry, 'backCover', wearLevel, textureTier, loadDetails);
@@ -101,17 +105,31 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
   const registerArtMat = (el: THREE.MeshPhysicalMaterial | null) => {
     if (el && !artMatsRef.current.includes(el)) {
       artMatsRef.current.push(el);
+      el.color.copy(currentTint.current);
     }
   };
   useEffect(() => {
     artMatsRef.current = [];
   }, [entry.caseStyle]);
 
+  useEffect(() => {
+    tintSettledRef.current = false;
+  }, [dimmed]);
+
   useFrame((_, rawDelta) => {
+    if (tintSettledRef.current) return;
     const delta = Math.min(rawDelta, 0.05);
     targetTintColor.set(dimmed ? '#5a5047' : '#ffffff');
     const alpha = 1 - Math.exp(-8 * delta);
     currentTint.current.lerp(targetTintColor, alpha);
+    if (
+      Math.abs(currentTint.current.r - targetTintColor.r) < 0.002 &&
+      Math.abs(currentTint.current.g - targetTintColor.g) < 0.002 &&
+      Math.abs(currentTint.current.b - targetTintColor.b) < 0.002
+    ) {
+      currentTint.current.copy(targetTintColor);
+      tintSettledRef.current = true;
+    }
     for (const mat of artMatsRef.current) {
       mat.color.copy(currentTint.current);
     }
@@ -804,18 +822,22 @@ export const VhsCaseModel: React.FC<VhsCaseModelProps> = ({
         )}
       </group>
 
-      {/* Removable VHS Cassette — independent sibling of shell so VCR insertion animates seamlessly! */}
-      <group ref={cassetteRef}>
-        <CassetteModel
-          entry={entry}
-          spinReels={spinReels || vcrPhase === 'playing'}
-          interactiveZones={interactiveFocus && tapeExtract > 0.5 && vcrPhase === 'idle'}
-          textureTier={textureTier}
-          loadLabels={loadDetails}
-          onCassetteClick={interactiveFocus && vcrPhase === 'idle' ? onCassetteClick : undefined}
-          onTextZoneClick={interactiveFocus && vcrPhase === 'idle' ? onTextZoneClick : undefined}
-        />
-      </group>
+      {/* Removable VHS Cassette — skipped for closed inactive shelf tapes, peeking on active slipcase, full in Focus/VCR */}
+      {cassetteDetail !== 'none' && (
+        <group ref={cassetteRef}>
+          <CassetteModel
+            entry={entry}
+            spinReels={spinReels || vcrPhase === 'playing'}
+            interactiveZones={interactiveFocus && tapeExtract > 0.5 && vcrPhase === 'idle'}
+            textureTier={textureTier}
+            loadLabels={loadDetails}
+            detailLevel={cassetteDetail}
+            onCassetteClick={interactiveFocus && vcrPhase === 'idle' ? onCassetteClick : undefined}
+            onTextZoneClick={interactiveFocus && vcrPhase === 'idle' ? onTextZoneClick : undefined}
+          />
+        </group>
+      )}
     </group>
   );
-};
+});
+VhsCaseModel.displayName = 'VhsCaseModel';

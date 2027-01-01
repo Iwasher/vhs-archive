@@ -307,3 +307,39 @@ export function onTrailerCached(
   }
   return () => {};
 }
+
+export async function isAppFullscreen(): Promise<boolean> {
+  if (window.vhsApi?.isFullscreen) {
+    return window.vhsApi.isFullscreen();
+  }
+  return typeof document !== 'undefined' && Boolean(document.fullscreenElement);
+}
+
+export async function toggleAppFullscreen(): Promise<boolean> {
+  if (window.vhsApi?.toggleFullscreen) {
+    return window.vhsApi.toggleFullscreen();
+  }
+  if (typeof document !== 'undefined') {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+        return false;
+      }
+      await document.documentElement.requestFullscreen();
+      return true;
+    } catch {
+      return Boolean(document.fullscreenElement);
+    }
+  }
+  return false;
+}
+
+export function onAppFullscreenChanged(cb: (full: boolean) => void): () => void {
+  if (window.vhsApi?.onFullscreenChanged) {
+    return window.vhsApi.onFullscreenChanged(cb);
+  }
+  if (typeof document === 'undefined') return () => {};
+  const handler = () => cb(Boolean(document.fullscreenElement));
+  document.addEventListener('fullscreenchange', handler);
+  return () => document.removeEventListener('fullscreenchange', handler);
+}

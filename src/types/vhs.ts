@@ -203,6 +203,9 @@ export interface VhsElectronApi {
   openUserDataFolder: () => Promise<void>;
   openExternal: (url: string) => Promise<void>;
   quitApp: () => Promise<void>;
+  isFullscreen?: () => Promise<boolean>;
+  toggleFullscreen?: () => Promise<boolean>;
+  onFullscreenChanged?: (cb: (isFullscreen: boolean) => void) => () => void;
   cacheTrailer: (payload: {
     entryId: string;
     url: string;

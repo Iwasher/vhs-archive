@@ -536,6 +536,38 @@ export const VcrModel: React.FC<VcrModelProps> = ({
     };
   }, []);
 
+  useEffect(() => {
+    return () => {
+      chassisGeo.dispose();
+      wideBtnGeo.dispose();
+      smallBtnGeo.dispose();
+      channelBtnGeo.dispose();
+      brushedMetalMat.dispose();
+      vfdTex.dispose();
+      flapTex.dispose();
+      lowerTex.dispose();
+      matrixTex.dispose();
+      operateTex.dispose();
+      ejectTex.dispose();
+      vhsBadgeTex.dispose();
+      upperBarTex.dispose();
+    };
+  }, [
+    chassisGeo,
+    wideBtnGeo,
+    smallBtnGeo,
+    channelBtnGeo,
+    brushedMetalMat,
+    vfdTex,
+    flapTex,
+    lowerTex,
+    matrixTex,
+    operateTex,
+    ejectTex,
+    vhsBadgeTex,
+    upperBarTex,
+  ]);
+
   return (
     <group ref={deckRef} position={[0, -3.6, -0.7]}>
       {/* Chamfered dark brushed gunmetal anodized aluminum chassis (#1b1b1e, metalness 0.65, roughness 0.42) */}

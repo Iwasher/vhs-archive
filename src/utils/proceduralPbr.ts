@@ -135,14 +135,30 @@ function buildGrayscaleCanvasTex(data: Float32Array, size: number): THREE.Canvas
   return tex;
 }
 
+const repeatTexCache = new Map<string, THREE.CanvasTexture>();
+
 function configureRepeat(
   tex: THREE.CanvasTexture,
   rx: number,
   ry: number,
   anisotropy: number,
-  isColor = false
+  isColor = false,
+  cacheTag = ''
 ): THREE.CanvasTexture {
-  const cloned = rx === 1 && ry === 1 ? tex : tex.clone();
+  if (rx === 1 && ry === 1) {
+    tex.anisotropy = anisotropy;
+    if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+  const cacheKey = cacheTag ? `${cacheTag}:${rx}:${ry}:${isColor ? 'c' : 'd'}` : '';
+  if (cacheKey) {
+    const cached = repeatTexCache.get(cacheKey);
+    if (cached) {
+      cached.anisotropy = anisotropy;
+      return cached;
+    }
+  }
+  const cloned = tex.clone();
   cloned.wrapS = THREE.RepeatWrapping;
   cloned.wrapT = THREE.RepeatWrapping;
   cloned.repeat.set(rx, ry);
@@ -151,6 +167,9 @@ function configureRepeat(
     cloned.colorSpace = THREE.SRGBColorSpace;
   }
   cloned.needsUpdate = true;
+  if (cacheKey) {
+    repeatTexCache.set(cacheKey, cloned);
+  }
   return cloned;
 }
 
@@ -227,9 +246,9 @@ export function getWalnutPbr(
   }
 
   return {
-    map: configureRepeat(base.map!, repeatX, repeatY, anisotropy, true),
-    roughnessMap: configureRepeat(base.roughnessMap, repeatX, repeatY, anisotropy),
-    normalMap: configureRepeat(base.normalMap, repeatX, repeatY, anisotropy),
+    map: configureRepeat(base.map!, repeatX, repeatY, anisotropy, true, baseKey),
+    roughnessMap: configureRepeat(base.roughnessMap, repeatX, repeatY, anisotropy, false, baseKey),
+    normalMap: configureRepeat(base.normalMap, repeatX, repeatY, anisotropy, false, baseKey),
   };
 }
 
@@ -274,8 +293,8 @@ export function getCardboardPbr(anisotropy = 8): PbrMapSet {
   }
 
   return {
-    roughnessMap: configureRepeat(base.roughnessMap, 1, 1, anisotropy),
-    normalMap: configureRepeat(base.normalMap, 1, 1, anisotropy),
+    roughnessMap: configureRepeat(base.roughnessMap, 1, 1, anisotropy, false, key),
+    normalMap: configureRepeat(base.normalMap, 1, 1, anisotropy, false, key),
   };
 }
 
@@ -315,8 +334,8 @@ export function getMoldedPlasticPbr(
   }
 
   return {
-    roughnessMap: configureRepeat(base.roughnessMap, repeatX, repeatY, anisotropy),
-    normalMap: configureRepeat(base.normalMap, repeatX, repeatY, anisotropy),
+    roughnessMap: configureRepeat(base.roughnessMap, repeatX, repeatY, anisotropy, false, baseKey),
+    normalMap: configureRepeat(base.normalMap, repeatX, repeatY, anisotropy, false, baseKey),
   };
 }
 
@@ -403,22 +422,23 @@ export function getBrushedMetalPbr(
   }
 
   return {
-    map: configureRepeat(base.map!, repeatX, repeatY, anisotropy, true),
-    roughnessMap: configureRepeat(base.roughnessMap, repeatX, repeatY, anisotropy),
-    normalMap: configureRepeat(base.normalMap, repeatX, repeatY, anisotropy),
+    map: configureRepeat(base.map!, repeatX, repeatY, anisotropy, true, baseKey),
+    roughnessMap: configureRepeat(base.roughnessMap, repeatX, repeatY, anisotropy, false, baseKey),
+    normalMap: configureRepeat(base.normalMap, repeatX, repeatY, anisotropy, false, baseKey),
   };
 }
 
 /**
- * 2048x2048 VHS cassette front shell PBR set (map + normalMap + roughnessMap):
+ * 1024x1024 VHS cassette front shell PBR set (map + normalMap + roughnessMap):
  * - Fine diamond-knurled crosshatch embossing across the top and bottom grip bands
  * - Smooth, slightly recessed center molded ABS panel around the reel windows & label well
  */
 export function getCassetteFrontPbr(anisotropy = 8): PbrMapSet & { map: THREE.CanvasTexture } {
-  const key = 'cassette-front-2048';
+  const key = 'cassette-front-1024';
   let base = pbrCache.get(key);
   if (!base) {
-    const size = 2048;
+    const size = 1024;
+    const scale = size / 2048;
 
     const colCanvas = document.createElement('canvas');
     colCanvas.width = size;
@@ -438,46 +458,47 @@ export function getCassetteFrontPbr(anisotropy = 8): PbrMapSet & { map: THREE.Ca
     // Base dark charcoal molded ABS (never pure #000000!)
     cCtx.fillStyle = '#202124';
     cCtx.fillRect(0, 0, size, size);
-    rCtx.fillStyle = '#7c7c7c'; // ~0.49 satin-matte smooth center panel
+    rCtx.fillStyle = '#7c7c7c';
     rCtx.fillRect(0, 0, size, size);
     hCtx.fillStyle = '#808080';
     hCtx.fillRect(0, 0, size, size);
 
-    // Subtle matte border micro-variation across the smooth center zone
+    cCtx.scale(scale, scale);
+    rCtx.scale(scale, scale);
+    hCtx.scale(scale, scale);
+
+    const vSize = 2048;
     const rng = mulberry32(4409);
-    for (let i = 0; i < 420; i++) {
-      const px = rng() * size;
-      const py = rng() * size;
+    for (let i = 0; i < 360; i++) {
+      const px = rng() * vSize;
+      const py = rng() * vSize;
       const rad = 18 + rng() * 68;
-      const shade = rng() > 0.5 ? 'rgba(255,255,255,0.012)' : 'rgba(0,0,0,0.018)';
-      cCtx.fillStyle = shade;
+      cCtx.fillStyle = rng() > 0.5 ? 'rgba(255,255,255,0.012)' : 'rgba(0,0,0,0.018)';
       cCtx.fillRect(px, py, rad, rad * 0.45);
     }
 
-    // Fine diamond-knurled crosshatch grip bands across top & bottom
     const drawKnurlBand = (yStart: number, yEnd: number) => {
       cCtx.save();
       cCtx.beginPath();
-      cCtx.rect(0, yStart, size, yEnd - yStart);
+      cCtx.rect(0, yStart, vSize, yEnd - yStart);
       cCtx.clip();
 
       rCtx.save();
       rCtx.beginPath();
-      rCtx.rect(0, yStart, size, yEnd - yStart);
+      rCtx.rect(0, yStart, vSize, yEnd - yStart);
       rCtx.clip();
 
       hCtx.save();
       hCtx.beginPath();
-      hCtx.rect(0, yStart, size, yEnd - yStart);
+      hCtx.rect(0, yStart, vSize, yEnd - yStart);
       hCtx.clip();
 
-      // Slightly darker recessed satin base inside knurled grip band
       cCtx.fillStyle = '#1b1c1f';
-      cCtx.fillRect(0, yStart, size, yEnd - yStart);
-      rCtx.fillStyle = '#9c9c9c'; // more matte grip feel (~0.61)
-      rCtx.fillRect(0, yStart, size, yEnd - yStart);
+      cCtx.fillRect(0, yStart, vSize, yEnd - yStart);
+      rCtx.fillStyle = '#9c9c9c';
+      rCtx.fillRect(0, yStart, vSize, yEnd - yStart);
       hCtx.fillStyle = '#606060';
-      hCtx.fillRect(0, yStart, size, yEnd - yStart);
+      hCtx.fillRect(0, yStart, vSize, yEnd - yStart);
 
       const step = 20;
       cCtx.lineWidth = 3;
@@ -485,8 +506,7 @@ export function getCassetteFrontPbr(anisotropy = 8): PbrMapSet & { map: THREE.Ca
       hCtx.lineWidth = 4;
 
       const span = yEnd - yStart;
-      // +45 deg & -45 deg diamond crosshatch
-      for (let d = -span; d < size + span; d += step) {
+      for (let d = -span; d < vSize + span; d += step) {
         cCtx.strokeStyle = 'rgba(255,255,255,0.055)';
         cCtx.beginPath();
         cCtx.moveTo(d, yStart);
@@ -516,12 +536,11 @@ export function getCassetteFrontPbr(anisotropy = 8): PbrMapSet & { map: THREE.Ca
         hCtx.stroke();
       }
 
-      // Crisp seam line separating knurled band from smooth center panel
       const seamY = yStart === 0 ? yEnd - 4 : yStart + 4;
       cCtx.fillStyle = 'rgba(0,0,0,0.55)';
-      cCtx.fillRect(0, seamY - 3, size, 6);
+      cCtx.fillRect(0, seamY - 3, vSize, 6);
       hCtx.fillStyle = '#202020';
-      hCtx.fillRect(0, seamY - 4, size, 8);
+      hCtx.fillRect(0, seamY - 4, vSize, 8);
 
       cCtx.restore();
       rCtx.restore();
@@ -529,14 +548,12 @@ export function getCassetteFrontPbr(anisotropy = 8): PbrMapSet & { map: THREE.Ca
     };
 
     drawKnurlBand(0, 290);
-    drawKnurlBand(size - 340, size);
+    drawKnurlBand(vSize - 340, vSize);
 
-    // Subtle molded outer frame lip border
     cCtx.strokeStyle = 'rgba(255,255,255,0.04)';
     cCtx.lineWidth = 10;
-    cCtx.strokeRect(5, 5, size - 10, size - 10);
+    cCtx.strokeRect(5, 5, vSize - 10, vSize - 10);
 
-    // Convert height canvas directly to crisp tangent-space normalMap
     const nCanvas = buildNormalCanvasFromCanvas(hCtx, size, 2.2);
 
     const map = new THREE.CanvasTexture(colCanvas);
@@ -560,16 +577,18 @@ export function getCassetteFrontPbr(anisotropy = 8): PbrMapSet & { map: THREE.Ca
 }
 
 /**
- * 2048x2048 VHS cassette back shell PBR set (map + normalMap + roughnessMap):
+ * 1024x1024 VHS cassette back shell PBR set (map + normalMap + roughnessMap):
  * - High-contrast molded diagonal/chevron grip ribs across lower half
  * - Horizontal seam groove splitting lower grip band near the bottom
  * - Subtle embossed "MADE IN JAPAN" badge on the lower right
  */
 export function getCassetteBackPbr(anisotropy = 8): PbrMapSet & { map: THREE.CanvasTexture } {
-  const key = 'cassette-back-2048';
+  const key = 'cassette-back-1024';
   let base = pbrCache.get(key);
   if (!base) {
-    const size = 2048;
+    const size = 1024;
+    const scale = size / 2048;
+    const vSize = 2048;
 
     const colCanvas = document.createElement('canvas');
     colCanvas.width = size;
@@ -586,7 +605,6 @@ export function getCassetteBackPbr(anisotropy = 8): PbrMapSet & { map: THREE.Can
     hCanvas.height = size;
     const hCtx = hCanvas.getContext('2d')!;
 
-    // Dark molded ABS back housing base (calibrated charcoal, not flat #000)
     cCtx.fillStyle = '#1f2023';
     cCtx.fillRect(0, 0, size, size);
     rCtx.fillStyle = '#848484';
@@ -594,60 +612,55 @@ export function getCassetteBackPbr(anisotropy = 8): PbrMapSet & { map: THREE.Can
     hCtx.fillStyle = '#808080';
     hCtx.fillRect(0, 0, size, size);
 
-    // Subtle upper flat molded panel outline & center optical slot border shading
+    cCtx.scale(scale, scale);
+    rCtx.scale(scale, scale);
+    hCtx.scale(scale, scale);
+
     cCtx.strokeStyle = 'rgba(0,0,0,0.45)';
     cCtx.lineWidth = 10;
-    cCtx.strokeRect(120, 120, size - 240, 820);
+    cCtx.strokeRect(120, 120, vSize - 240, 820);
 
-    // High-contrast molded diagonal / chevron grip ribs across lower half!
     const gripTop = 1060;
     const gripBottom = 1860;
-    const midX = size / 2;
+    const midX = vSize / 2;
     const ribStep = 34;
 
     const drawChevronSet = (ctx: CanvasRenderingContext2D, stroke: string, lw: number, offsetY = 0) => {
       ctx.save();
       ctx.beginPath();
-      ctx.rect(86, gripTop, size - 172, gripBottom - gripTop);
+      ctx.rect(86, gripTop, vSize - 172, gripBottom - gripTop);
       ctx.clip();
       ctx.strokeStyle = stroke;
       ctx.lineWidth = lw;
       ctx.lineCap = 'round';
       for (let x = -400; x < midX + 360; x += ribStep) {
-        // Left side angled downward-right toward center V
         ctx.beginPath();
         ctx.moveTo(x, gripTop + offsetY);
         ctx.lineTo(x + 260, gripBottom + offsetY);
         ctx.stroke();
 
-        // Right side mirrored chevron angled downward-left toward center V
         ctx.beginPath();
-        ctx.moveTo(size - x, gripTop + offsetY);
-        ctx.lineTo(size - (x + 260), gripBottom + offsetY);
+        ctx.moveTo(vSize - x, gripTop + offsetY);
+        ctx.lineTo(vSize - (x + 260), gripBottom + offsetY);
         ctx.stroke();
       }
       ctx.restore();
     };
 
-    // Subtle bevel highlight + dark valley shadow on albedo
     drawChevronSet(cCtx, 'rgba(255,255,255,0.07)', 10, -4);
     drawChevronSet(cCtx, 'rgba(0,0,0,0.34)', 10, 4);
-    // Rougher raised rib edges vs smoother inner channels
     drawChevronSet(rCtx, '#606060', 11, -3);
     drawChevronSet(rCtx, '#acacac', 11, 4);
-    // Strong normal-map height ridges for dramatic directional chevron highlights!
     drawChevronSet(hCtx, '#ececec', 13, 0);
 
-    // Clean recessed horizontal seam groove near bottom splitting lower grip band
     const seamY = 1715;
     cCtx.fillStyle = '#0c0d0f';
-    cCtx.fillRect(42, seamY - 9, size - 84, 18);
+    cCtx.fillRect(42, seamY - 9, vSize - 84, 18);
     cCtx.fillStyle = 'rgba(255,255,255,0.09)';
-    cCtx.fillRect(42, seamY + 10, size - 84, 4);
+    cCtx.fillRect(42, seamY + 10, vSize - 84, 4);
     hCtx.fillStyle = '#121212';
-    hCtx.fillRect(42, seamY - 11, size - 84, 22);
+    hCtx.fillRect(42, seamY - 11, vSize - 84, 22);
 
-    // Recessed molded badge plate on lower right for "MADE IN JAPAN"
     cCtx.fillStyle = '#18191c';
     cCtx.fillRect(1420, 1770, 480, 122);
     cCtx.strokeStyle = 'rgba(220,225,232,0.28)';
@@ -668,10 +681,9 @@ export function getCassetteBackPbr(anisotropy = 8): PbrMapSet & { map: THREE.Can
     hCtx.fillStyle = '#f2f2f2';
     hCtx.fillText('MADE IN JAPAN', 1660, 1832);
 
-    // Crisp outer molded shell seam lip
     cCtx.strokeStyle = 'rgba(255,255,255,0.05)';
     cCtx.lineWidth = 10;
-    cCtx.strokeRect(16, 16, size - 32, size - 32);
+    cCtx.strokeRect(16, 16, vSize - 32, vSize - 32);
 
     const nCanvas = buildNormalCanvasFromCanvas(hCtx, size, 2.5);
 
@@ -703,7 +715,7 @@ function buildNormalCanvasFromCanvas(
   size: number,
   strength: number
 ): HTMLCanvasElement {
-  const nSize = 1024; // Crisp fast normal map without stalling UI thread
+  const nSize = 512; // Fast Sobel pass with zero UI stutter
   const tmpCanvas = document.createElement('canvas');
   tmpCanvas.width = nSize;
   tmpCanvas.height = nSize;
@@ -748,7 +760,6 @@ function buildNormalCanvasFromCanvas(
     }
   }
   oCtx.putImageData(outImg, 0, 0);
-  // Keep size param checked in strict mode
   void size;
   return outCanvas;
 }

@@ -14,8 +14,10 @@ import {
   exportLibrary,
   getTrailerCacheState,
   importLibrary,
+  isAppFullscreen,
   isElectronEnv,
   loadDatabase,
+  onAppFullscreenChanged,
   onTrailerCached,
   onTrailerProgress,
   openLocalPath,
@@ -25,6 +27,7 @@ import {
   scanSeriesFolder,
   showInFolder,
   syncSeriesEpisodes,
+  toggleAppFullscreen,
 } from './utils/storageBridge';
 import { importZipPack } from './utils/zipPack';
 import { sortEntriesByYear } from './utils/sortEntries';
@@ -66,6 +69,7 @@ const ArchiveApp: React.FC = () => {
 
   // Sound FX state (Web Audio API, persisted in localStorage)
   const [soundMuted, setSoundMuted] = useState<boolean>(() => isSoundMuted());
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
   // Trailer cache & TV series sync state
   const [trailerCacheState, setTrailerCacheState] = useState<TrailerCacheState | null>(null);
@@ -88,6 +92,15 @@ const ArchiveApp: React.FC = () => {
 
   const [toast, setToast] = useState<ToastState | null>(null);
   const calloutAnchorRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    void isAppFullscreen().then(setIsFullscreen);
+    return onAppFullscreenChanged(setIsFullscreen);
+  }, []);
+
+  const handleToggleFullscreen = useCallback(() => {
+    void toggleAppFullscreen().then(setIsFullscreen);
+  }, []);
 
   const clearVcrTimers = useCallback(() => {
     for (const id of vcrTimersRef.current) window.clearTimeout(id);
@@ -816,7 +829,9 @@ const ArchiveApp: React.FC = () => {
             <Header
               settings={db.settings}
               soundMuted={soundMuted}
+              isFullscreen={isFullscreen}
               onToggleMute={handleToggleMute}
+              onToggleFullscreen={handleToggleFullscreen}
               onOpenSettings={() => setSettingsOpen(true)}
               onOpenLibrary={() => setLibraryOpen(true)}
               onOpenAdd={() => {

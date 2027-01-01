@@ -52,16 +52,13 @@ const MIME_BY_EXT: Record<string, string> = {
 };
 
 function registerAssetProtocol(): void {
-  protocol.handle(ASSET_PROTOCOL, (request) => {
+  protocol.handle(ASSET_PROTOCOL, async (request) => {
     try {
       const parsed = new URL(request.url);
       const filename = decodeURIComponent(parsed.pathname.replace(/^\/+/, ''));
       const fullPath = storage.resolveAssetPath(filename);
-      if (!fs.existsSync(fullPath)) {
-        return new Response('Asset not found', { status: 404 });
-      }
       const ext = path.extname(fullPath).toLowerCase();
-      const data = fs.readFileSync(fullPath);
+      const data = await fs.promises.readFile(fullPath);
       return new Response(data, {
         status: 200,
         headers: {
@@ -71,6 +68,10 @@ function registerAssetProtocol(): void {
         },
       });
     } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if (code === 'ENOENT') {
+        return new Response('Asset not found', { status: 404 });
+      }
       console.error('[Protocol] Error serving asset:', err);
       return new Response('Forbidden', { status: 403 });
     }
@@ -214,6 +215,15 @@ function registerIpcHandlers(): void {
     }, 60);
   });
 
+  ipcMain.handle('app:isFullscreen', () => Boolean(mainWindow?.isFullScreen()));
+
+  ipcMain.handle('app:toggleFullscreen', () => {
+    if (!mainWindow) return false;
+    const next = !mainWindow.isFullScreen();
+    mainWindow.setFullScreen(next);
+    return next;
+  });
+
   ipcMain.handle(
     'trailer:cache',
     (
@@ -278,6 +288,8 @@ function createWindow(): void {
     height: 900,
     minWidth: 1024,
     minHeight: 680,
+    fullscreen: true,
+    fullscreenable: true,
     backgroundColor: '#000000',
     autoHideMenuBar: true,
     show: false,
@@ -292,7 +304,28 @@ function createWindow(): void {
   });
 
   mainWindow.once('ready-to-show', () => {
-    mainWindow?.show();
+    if (!mainWindow) return;
+    if (!mainWindow.isFullScreen()) {
+      mainWindow.setFullScreen(true);
+    }
+    mainWindow.show();
+  });
+
+  mainWindow.on('enter-full-screen', () => {
+    mainWindow?.webContents.send('app:fullscreenChanged', true);
+  });
+
+  mainWindow.on('leave-full-screen', () => {
+    mainWindow?.webContents.send('app:fullscreenChanged', false);
+  });
+
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown' && (input.key === 'F11' || (input.alt && input.key === 'Enter'))) {
+      event.preventDefault();
+      if (mainWindow) {
+        mainWindow.setFullScreen(!mainWindow.isFullScreen());
+      }
+    }
   });
 
   mainWindow.on('closed', () => {

@@ -538,13 +538,16 @@ function drawArtworkMotif(
   ctx.restore();
 }
 
-export function generateFrontCoverCanvas(entry: VhsEntry, wear = 0.72): HTMLCanvasElement {
+export function generateFrontCoverCanvas(entry: VhsEntry, wear = 0.72, scale = 1): HTMLCanvasElement {
   const w = 1040;
   const h = 1880;
   const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = Math.max(1, Math.round(w * scale));
+  canvas.height = Math.max(1, Math.round(h * scale));
   const ctx = canvas.getContext('2d')!;
+  if (scale !== 1) {
+    ctx.scale(canvas.width / w, canvas.height / h);
+  }
   const seed = hashString(entry.id + '-front');
   const { primary, secondary, accent, text } = entry.palette;
 
@@ -657,13 +660,16 @@ export function generateFrontCoverCanvas(entry: VhsEntry, wear = 0.72): HTMLCanv
   return canvas;
 }
 
-export function generateBackCoverCanvas(entry: VhsEntry, wear = 0.72): HTMLCanvasElement {
+export function generateBackCoverCanvas(entry: VhsEntry, wear = 0.72, scale = 1): HTMLCanvasElement {
   const w = 1040;
   const h = 1880;
   const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = Math.max(1, Math.round(w * scale));
+  canvas.height = Math.max(1, Math.round(h * scale));
   const ctx = canvas.getContext('2d')!;
+  if (scale !== 1) {
+    ctx.scale(canvas.width / w, canvas.height / h);
+  }
   const seed = hashString(entry.id + '-back');
   const { primary, secondary, accent, text } = entry.palette;
 
@@ -780,13 +786,16 @@ export function generateBackCoverCanvas(entry: VhsEntry, wear = 0.72): HTMLCanva
   return canvas;
 }
 
-export function generateSpineCanvas(entry: VhsEntry, wear = 0.72): HTMLCanvasElement {
+export function generateSpineCanvas(entry: VhsEntry, wear = 0.72, scale = 1): HTMLCanvasElement {
   const w = 260;
   const h = 1880;
   const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = Math.max(1, Math.round(w * scale));
+  canvas.height = Math.max(1, Math.round(h * scale));
   const ctx = canvas.getContext('2d')!;
+  if (scale !== 1) {
+    ctx.scale(canvas.width / w, canvas.height / h);
+  }
   const seed = hashString(entry.id + '-spine');
   const { primary, secondary, accent, text } = entry.palette;
 

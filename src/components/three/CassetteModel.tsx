@@ -11,6 +11,7 @@ interface CassetteModelProps {
   interactiveZones?: boolean;
   textureTier?: 'shelf' | 'full';
   loadLabels?: boolean;
+  detailLevel?: 'shelf' | 'full';
   onCassetteClick?: () => void;
   onTextZoneClick?: (zone: TextZoomZone) => void;
 }
@@ -308,103 +309,128 @@ const BackDriveGear: React.FC<{ position: [number, number, number] }> = ({ posit
   );
 };
 
+interface SharedCassetteGeos {
+  bodyGeo: THREE.ExtrudeGeometry;
+  frontMaskGeo: THREE.ExtrudeGeometry;
+  dustFlapGeo: THREE.ExtrudeGeometry;
+  glassLeftGeo: THREE.ShapeGeometry;
+  glassRightGeo: THREE.ShapeGeometry;
+  innerTrayGeo: THREE.ShapeGeometry;
+  labelWellGeo: THREE.ExtrudeGeometry;
+}
+
+let sharedDustFlapTextTex: THREE.CanvasTexture | null = null;
+let sharedCassetteGeos: SharedCassetteGeos | null = null;
+
+function getSharedDustFlapTextTexture(): THREE.CanvasTexture {
+  if (!sharedDustFlapTextTex) {
+    sharedDustFlapTextTex = makeDustFlapTextTexture();
+  }
+  return sharedDustFlapTextTex;
+}
+
+function getSharedCassetteGeos(): SharedCassetteGeos {
+  if (sharedCassetteGeos) return sharedCassetteGeos;
+
+  const outerShape = makeRoundedRectShape(SHELL_W, SHELL_H - 0.04, 0.042);
+  const body = new THREE.ExtrudeGeometry(outerShape, {
+    depth: 0.118,
+    bevelEnabled: true,
+    bevelThickness: 0.008,
+    bevelSize: 0.008,
+    bevelSegments: 2,
+    curveSegments: 16,
+  });
+  body.center();
+  normalizeFrontBackUVs(body);
+
+  // Front bezel plate with real smooth curved D-shaped panoramic reel window holes + normalized UVs!
+  const maskShape = makeRoundedRectShape(SHELL_W - 0.01, 0.77, 0.032);
+  maskShape.holes.push(makeDWindowPath('left'), makeDWindowPath('right'));
+  const frontMask = new THREE.ExtrudeGeometry(maskShape, {
+    depth: 0.036,
+    bevelEnabled: true,
+    bevelThickness: 0.008,
+    bevelSize: 0.006,
+    bevelSegments: 2,
+    curveSegments: 18,
+  });
+  normalizeFrontBackUVs(frontMask);
+  frontMask.translate(0, -0.085, 0.052);
+
+  // Separate beveled top dust flap in muted warm-grey/taupe plastic (#4a443b)
+  const flapShape = makeRoundedRectShape(SHELL_W + 0.006, 0.145, 0.018);
+  const flap = new THREE.ExtrudeGeometry(flapShape, {
+    depth: SHELL_D + 0.006,
+    bevelEnabled: true,
+    bevelThickness: 0.008,
+    bevelSize: 0.006,
+    bevelSegments: 2,
+    curveSegments: 10,
+  });
+  flap.center();
+
+  // Light-gray interior backing tray visible behind both curved D-windows
+  const trayShape = makeRoundedRectShape(SHELL_W - 0.14, 0.56, 0.04);
+  const innerTray = new THREE.ShapeGeometry(trayShape, 14);
+
+  // Rounded recessed label well collar between windows
+  const wellOuter = makeRoundedRectShape(0.668, 0.425, 0.022);
+  const wellHole = makeRoundedRectShape(0.635, 0.39, 0.016);
+  wellOuter.holes.push(wellHole);
+  const labelWell = new THREE.ExtrudeGeometry(wellOuter, {
+    depth: 0.008,
+    bevelEnabled: true,
+    bevelThickness: 0.002,
+    bevelSize: 0.002,
+    bevelSegments: 1,
+  });
+
+  const makeGlass = (side: 'left' | 'right') => {
+    const p = makeDWindowPath(side);
+    const pts = p.getPoints(24);
+    const s = new THREE.Shape(pts);
+    return new THREE.ShapeGeometry(s, 16);
+  };
+
+  sharedCassetteGeos = {
+    bodyGeo: body,
+    frontMaskGeo: frontMask,
+    dustFlapGeo: flap,
+    glassLeftGeo: makeGlass('left'),
+    glassRightGeo: makeGlass('right'),
+    innerTrayGeo: innerTray,
+    labelWellGeo: labelWell,
+  };
+  return sharedCassetteGeos;
+}
+
 /**
- * Overhauled layered 3D VHS Cassette with 2048x2048 procedural PBR maps:
- * - Front: diamond-knurled top/bottom bands, warm-grey/taupe beveled dust flap with white printed
- *   "[↑] This side faces forward   Do not touch the tape inside", D-shaped recessed windows,
- *   multi-layered concentric magnetic tape rolls, spoked white hubs, clear acrylic glazing, matte sticker well.
- * - Back: molded chevron/diagonal grip ribs, horizontal seam groove, asymmetric top cutouts & optical slot,
- *   5 deeply recessed Phillips screw wells, 2 toothed white drive gears, embossed MADE IN JAPAN badge.
+ * Overhauled layered 3D VHS Cassette with procedural PBR maps:
+ * - Shelf peek mode ('shelf'): renders lightweight outer housing + taupe dust flap + edge labels cleanly
+ * - Full inspection mode ('full'): full D-shaped recessed windows, magnetic tape rolls, spoked hubs, clear glazing,
+ *   sticker well, chevron back grip, 5 Phillips screw wells, and 2 toothed drive gears.
  */
-export const CassetteModel: React.FC<CassetteModelProps> = ({
+export const CassetteModel: React.FC<CassetteModelProps> = React.memo(({
   entry,
   spinReels = false,
   interactiveZones = false,
   textureTier = 'full',
   loadLabels = true,
+  detailLevel = 'full',
   onCassetteClick,
   onTextZoneClick,
 }) => {
-  const faceLabelTex = useVhsSlotTexture(entry, 'cassetteLabel', 0.72, textureTier, loadLabels);
-  const spineLabelTex = useVhsSlotTexture(entry, 'cassetteSpine', 0.72, textureTier, loadLabels);
+  const isFullDetail = detailLevel === 'full';
+  const faceLabelTex = useVhsSlotTexture(entry, 'cassetteLabel', 0.72, textureTier, isFullDetail && loadLabels);
+  const spineLabelTex = useVhsSlotTexture(entry, 'cassetteSpine', 0.72, textureTier, isFullDetail && loadLabels);
 
-  const dustFlapTextTex = useMemo(() => makeDustFlapTextTexture(), []);
+  const dustFlapTextTex = useMemo(() => getSharedDustFlapTextTexture(), []);
   const frontPbr = useMemo(() => getCassetteFrontPbr(8), []);
-  const backPbr = useMemo(() => getCassetteBackPbr(8), []);
+  const backPbr = useMemo(() => (isFullDetail ? getCassetteBackPbr(8) : null), [isFullDetail]);
 
   const { bodyGeo, frontMaskGeo, dustFlapGeo, glassLeftGeo, glassRightGeo, innerTrayGeo, labelWellGeo } =
-    useMemo(() => {
-      const outerShape = makeRoundedRectShape(SHELL_W, SHELL_H - 0.04, 0.042);
-      const body = new THREE.ExtrudeGeometry(outerShape, {
-        depth: 0.118,
-        bevelEnabled: true,
-        bevelThickness: 0.008,
-        bevelSize: 0.008,
-        bevelSegments: 2,
-        curveSegments: 16,
-      });
-      body.center();
-      normalizeFrontBackUVs(body);
-
-      // Front bezel plate with real smooth curved D-shaped panoramic reel window holes + normalized 2048px UVs!
-      const maskShape = makeRoundedRectShape(SHELL_W - 0.01, 0.77, 0.032);
-      maskShape.holes.push(makeDWindowPath('left'), makeDWindowPath('right'));
-      const frontMask = new THREE.ExtrudeGeometry(maskShape, {
-        depth: 0.036,
-        bevelEnabled: true,
-        bevelThickness: 0.008,
-        bevelSize: 0.006,
-        bevelSegments: 2,
-        curveSegments: 20,
-      });
-      normalizeFrontBackUVs(frontMask);
-      frontMask.translate(0, -0.085, 0.052);
-
-      // Separate beveled top dust flap in muted warm-grey/taupe plastic (#4a443b)
-      const flapShape = makeRoundedRectShape(SHELL_W + 0.006, 0.145, 0.018);
-      const flap = new THREE.ExtrudeGeometry(flapShape, {
-        depth: SHELL_D + 0.006,
-        bevelEnabled: true,
-        bevelThickness: 0.008,
-        bevelSize: 0.006,
-        bevelSegments: 2,
-        curveSegments: 12,
-      });
-      flap.center();
-
-      // Light-gray interior backing tray visible behind both curved D-windows
-      const trayShape = makeRoundedRectShape(SHELL_W - 0.14, 0.56, 0.04);
-      const innerTray = new THREE.ShapeGeometry(trayShape, 16);
-
-      // Rounded recessed label well collar between windows
-      const wellOuter = makeRoundedRectShape(0.668, 0.425, 0.022);
-      const wellHole = makeRoundedRectShape(0.635, 0.39, 0.016);
-      wellOuter.holes.push(wellHole);
-      const labelWell = new THREE.ExtrudeGeometry(wellOuter, {
-        depth: 0.008,
-        bevelEnabled: true,
-        bevelThickness: 0.002,
-        bevelSize: 0.002,
-        bevelSegments: 1,
-      });
-
-      const makeGlass = (side: 'left' | 'right') => {
-        const p = makeDWindowPath(side);
-        const pts = p.getPoints(28);
-        const s = new THREE.Shape(pts);
-        return new THREE.ShapeGeometry(s, 20);
-      };
-
-      return {
-        bodyGeo: body,
-        frontMaskGeo: frontMask,
-        dustFlapGeo: flap,
-        glassLeftGeo: makeGlass('left'),
-        glassRightGeo: makeGlass('right'),
-        innerTrayGeo: innerTray,
-        labelWellGeo: labelWell,
-      };
-    }, []);
+    useMemo(() => getSharedCassetteGeos(), []);
 
   const frontShellMat = useMemo(
     () =>
@@ -423,16 +449,18 @@ export const CassetteModel: React.FC<CassetteModelProps> = ({
 
   const backShellMat = useMemo(
     () =>
-      new THREE.MeshPhysicalMaterial({
-        map: backPbr.map,
-        roughnessMap: backPbr.roughnessMap,
-        normalMap: backPbr.normalMap,
-        normalScale: new THREE.Vector2(0.85, 0.85),
-        roughness: 0.34,
-        metalness: 0.08,
-        clearcoat: 0.36,
-        clearcoatRoughness: 0.28,
-      }),
+      backPbr
+        ? new THREE.MeshPhysicalMaterial({
+            map: backPbr.map,
+            roughnessMap: backPbr.roughnessMap,
+            normalMap: backPbr.normalMap,
+            normalScale: new THREE.Vector2(0.85, 0.85),
+            roughness: 0.34,
+            metalness: 0.08,
+            clearcoat: 0.36,
+            clearcoatRoughness: 0.28,
+          })
+        : null,
     [backPbr]
   );
 
@@ -463,47 +491,29 @@ export const CassetteModel: React.FC<CassetteModelProps> = ({
 
   const glassMat = useMemo(
     () =>
-      new THREE.MeshPhysicalMaterial({
-        color: '#eaf0f7',
-        transparent: true,
-        opacity: 0.14,
-        roughness: 0.08,
-        metalness: 0.02,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.05,
-        reflectivity: 0.98,
-        depthWrite: false,
-      }),
-    []
+      isFullDetail
+        ? new THREE.MeshPhysicalMaterial({
+            color: '#eaf0f7',
+            transparent: true,
+            opacity: 0.14,
+            roughness: 0.08,
+            metalness: 0.02,
+            clearcoat: 1.0,
+            clearcoatRoughness: 0.05,
+            reflectivity: 0.98,
+            depthWrite: false,
+          })
+        : null,
+    [isFullDetail]
   );
 
   useEffect(() => {
     return () => {
-      bodyGeo.dispose();
-      frontMaskGeo.dispose();
-      dustFlapGeo.dispose();
-      glassLeftGeo.dispose();
-      glassRightGeo.dispose();
-      innerTrayGeo.dispose();
-      labelWellGeo.dispose();
-    };
-  }, [
-    bodyGeo,
-    frontMaskGeo,
-    dustFlapGeo,
-    glassLeftGeo,
-    glassRightGeo,
-    innerTrayGeo,
-    labelWellGeo,
-  ]);
-
-  useEffect(() => {
-    return () => {
       frontShellMat.dispose();
-      backShellMat.dispose();
+      backShellMat?.dispose();
       bodyEdgeMat.dispose();
       taupeFlapMat.dispose();
-      glassMat.dispose();
+      glassMat?.dispose();
     };
   }, [frontShellMat, backShellMat, bodyEdgeMat, taupeFlapMat, glassMat]);
 
@@ -533,43 +543,51 @@ export const CassetteModel: React.FC<CassetteModelProps> = ({
       {/* Main beveled dark molded ABS core housing (spans z: -0.088 .. +0.046) */}
       <mesh geometry={bodyGeo} material={bodyEdgeMat} castShadow receiveShadow position={[0, -0.01, -0.021]} />
 
-      {/* Light-gray molded interior backing tray visible behind BOTH D-windows */}
-      <mesh geometry={innerTrayGeo} position={[0, -0.055, 0.048]}>
-        <meshStandardMaterial color="#b4b9c0" roughness={0.62} metalness={0.04} />
-      </mesh>
+      {isFullDetail && (
+        <>
+          {/* Light-gray molded interior backing tray visible behind BOTH D-windows */}
+          <mesh geometry={innerTrayGeo} position={[0, -0.055, 0.048]}>
+            <meshStandardMaterial color="#b4b9c0" roughness={0.62} metalness={0.04} />
+          </mesh>
 
-      {/* Multi-layered concentric dark magnetic tape rolls + white spoked/slotted hubs */}
-      <SpoolAssembly
-        position={[-0.45, -0.055, 0.064]}
-        tapeRadius={0.295}
-        spinReels={spinReels}
-        direction={1}
-      />
-      <SpoolAssembly
-        position={[0.45, -0.055, 0.064]}
-        tapeRadius={0.175}
-        spinReels={spinReels}
-        direction={0.85}
-      />
+          {/* Multi-layered concentric dark magnetic tape rolls + white spoked/slotted hubs */}
+          <SpoolAssembly
+            position={[-0.45, -0.055, 0.064]}
+            tapeRadius={0.295}
+            spinReels={spinReels}
+            direction={1}
+          />
+          <SpoolAssembly
+            position={[0.45, -0.055, 0.064]}
+            tapeRadius={0.175}
+            spinReels={spinReels}
+            direction={0.85}
+          />
 
-      {/* Thin angled clear leader tape guide frame inside right window */}
-      <mesh position={[0.68, 0.045, 0.068]} rotation={[0, 0, -0.42]}>
-        <boxGeometry args={[0.14, 0.09, 0.008]} />
-        <meshPhysicalMaterial
-          color="#d9dfe6"
-          transparent
-          opacity={0.38}
-          roughness={0.12}
-          metalness={0.0}
-        />
-      </mesh>
+          {/* Thin angled clear leader tape guide frame inside right window */}
+          <mesh position={[0.68, 0.045, 0.068]} rotation={[0, 0, -0.42]}>
+            <boxGeometry args={[0.14, 0.09, 0.008]} />
+            <meshPhysicalMaterial
+              color="#d9dfe6"
+              transparent
+              opacity={0.38}
+              roughness={0.12}
+              metalness={0.0}
+            />
+          </mesh>
+        </>
+      )}
 
-      {/* Front beveled diamond-knurled ABS faceplate with real D-shaped window cutouts (2048px PBR!) */}
+      {/* Front beveled diamond-knurled ABS faceplate with real D-shaped window cutouts */}
       <mesh geometry={frontMaskGeo} material={frontShellMat} castShadow receiveShadow />
 
-      {/* Clear acrylic panoramic window panes (roughness 0.08, clearcoat 1.0) */}
-      <mesh geometry={glassLeftGeo} material={glassMat} position={[0, -0.085, 0.095]} />
-      <mesh geometry={glassRightGeo} material={glassMat} position={[0, -0.085, 0.095]} />
+      {isFullDetail && glassMat && (
+        <>
+          {/* Clear acrylic panoramic window panes (roughness 0.08, clearcoat 1.0) */}
+          <mesh geometry={glassLeftGeo} material={glassMat} position={[0, -0.085, 0.095]} />
+          <mesh geometry={glassRightGeo} material={glassMat} position={[0, -0.085, 0.095]} />
+        </>
+      )}
 
       {/* Separate beveled top dust flap in warm-grey/taupe (#4a443b) with shoulder notches & crisp white text */}
       <group position={[0, SHELL_H / 2 - 0.09, 0.004]}>
@@ -602,125 +620,132 @@ export const CassetteModel: React.FC<CassetteModelProps> = ({
         ))}
       </group>
 
-      {/* Recessed rounded label well + matte paper sticker label (roughness: 0.85) */}
-      <group position={[0, -0.055, 0.098]}>
-        <mesh geometry={labelWellGeo} position={[0, 0, -0.001]}>
-          <meshStandardMaterial color="#18191c" roughness={0.6} metalness={0.08} />
-        </mesh>
-        <mesh position={[0, 0, 0.001]}>
-          <planeGeometry args={[0.635, 0.39]} />
-          <meshStandardMaterial color="#111214" roughness={0.9} />
-        </mesh>
-        <mesh
-          position={[0, 0, 0.004]}
-          onClick={(e) => {
-            if (interactiveZones && onTextZoneClick) {
-              e.stopPropagation();
-              onTextZoneClick('cassetteLabel');
-            }
-          }}
-          onPointerOver={(e) => {
-            if (interactiveZones && onTextZoneClick) {
-              e.stopPropagation();
-              document.body.style.cursor = 'zoom-in';
-            }
-          }}
-          onPointerOut={() => {
-            if (interactiveZones) document.body.style.cursor = 'default';
-          }}
-        >
-          <planeGeometry args={[0.618, 0.372]} />
-          <meshStandardMaterial map={faceLabelTex} roughness={0.65} metalness={0.0} color="#ffffff" />
-        </mesh>
-      </group>
-
-      {/* Bottom exposed spine / edge sticker label (faces viewer +Z when inserted inside Sharp VC-779E!) */}
-      <group position={[0, -SHELL_H / 2 + 0.001, 0]}>
-        <mesh
-          position={[0, -0.002, 0]}
-          rotation={[Math.PI / 2, 0, 0]}
-          onClick={(e) => {
-            if (interactiveZones && onTextZoneClick) {
-              e.stopPropagation();
-              onTextZoneClick('cassetteEdge');
-            }
-          }}
-          onPointerOver={(e) => {
-            if (interactiveZones && onTextZoneClick) {
-              e.stopPropagation();
-              document.body.style.cursor = 'zoom-in';
-            }
-          }}
-          onPointerOut={() => {
-            if (interactiveZones) document.body.style.cursor = 'default';
-          }}
-        >
-          <planeGeometry args={[SHELL_W - 0.34, SHELL_D - 0.044]} />
-          <meshStandardMaterial map={spineLabelTex} roughness={0.65} metalness={0.0} color="#ffffff" />
-        </mesh>
-        {[-0.8, -0.76, -0.72, 0.72, 0.76, 0.8].map((rx, idx) => (
-          <mesh key={`grip-${idx}`} position={[rx, -0.003, 0]}>
-            <boxGeometry args={[0.014, 0.008, SHELL_D - 0.04]} />
-            <meshStandardMaterial color="#16171a" roughness={0.78} />
-          </mesh>
-        ))}
-      </group>
-
-      {/* ======================== OVERHAULED BACK SHELL (-Z) ======================== */}
-      <group position={[0, 0, -0.091]} rotation={[0, Math.PI, 0]}>
-        {/* 2048x2048 molded back panel with diagonal/chevron grip ribs, seam groove & MADE IN JAPAN */}
-        <mesh position={[0, -0.01, 0]} material={backShellMat} receiveShadow>
-          <planeGeometry args={[SHELL_W - 0.03, SHELL_H - 0.05]} />
-        </mesh>
-
-        {/* Recessed asymmetric mechanical cutouts along top edge (loading slots & lock notches) */}
-        {[
-          { x: -0.62, y: 0.37, w: 0.24, h: 0.055 },
-          { x: -0.28, y: 0.365, w: 0.14, h: 0.045 },
-          { x: 0.22, y: 0.365, w: 0.16, h: 0.048 },
-          { x: 0.56, y: 0.37, w: 0.26, h: 0.055 },
-          { x: 0.78, y: 0.33, w: 0.09, h: 0.08 },
-        ].map((cut, idx) => (
-          <group key={`cut-${idx}`} position={[cut.x, cut.y, 0.002]}>
-            <mesh>
-              <boxGeometry args={[cut.w, cut.h, 0.008]} />
-              <meshStandardMaterial color="#0b0c0e" roughness={0.92} />
+      {isFullDetail && (
+        <>
+          {/* Recessed rounded label well + matte paper sticker label (roughness: 0.65) */}
+          <group position={[0, -0.055, 0.098]}>
+            <mesh geometry={labelWellGeo} position={[0, 0, -0.001]}>
+              <meshStandardMaterial color="#18191c" roughness={0.6} metalness={0.08} />
+            </mesh>
+            <mesh position={[0, 0, 0.001]}>
+              <planeGeometry args={[0.635, 0.39]} />
+              <meshStandardMaterial color="#111214" roughness={0.9} />
+            </mesh>
+            <mesh
+              position={[0, 0, 0.004]}
+              onClick={(e) => {
+                if (interactiveZones && onTextZoneClick) {
+                  e.stopPropagation();
+                  onTextZoneClick('cassetteLabel');
+                }
+              }}
+              onPointerOver={(e) => {
+                if (interactiveZones && onTextZoneClick) {
+                  e.stopPropagation();
+                  document.body.style.cursor = 'zoom-in';
+                }
+              }}
+              onPointerOut={() => {
+                if (interactiveZones) document.body.style.cursor = 'default';
+              }}
+            >
+              <planeGeometry args={[0.618, 0.372]} />
+              <meshStandardMaterial map={faceLabelTex} roughness={0.65} metalness={0.0} color="#ffffff" />
             </mesh>
           </group>
-        ))}
 
-        {/* Recessed center optical sensor hole + vertical molded slot beneath it */}
-        <group position={[0, 0.055, 0.003]}>
-          <mesh position={[0, 0, 0.003]}>
-            <torusGeometry args={[0.042, 0.0065, 10, 24]} />
-            <meshStandardMaterial color="#34363b" roughness={0.44} />
-          </mesh>
-          <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0, -0.001]}>
-            <cylinderGeometry args={[0.038, 0.035, 0.008, 20]} />
-            <meshStandardMaterial color="#090a0c" roughness={0.94} />
-          </mesh>
-          {/* Vertical molded slot below optical sensor */}
-          <mesh position={[0, -0.14, -0.001]}>
-            <boxGeometry args={[0.036, 0.17, 0.008]} />
-            <meshStandardMaterial color="#0d0e10" roughness={0.92} />
-          </mesh>
-        </group>
+          {/* Bottom exposed spine / edge sticker label (faces viewer +Z when inserted inside Sharp VC-779E!) */}
+          <group position={[0, -SHELL_H / 2 + 0.001, 0]}>
+            <mesh
+              position={[0, -0.002, 0]}
+              rotation={[Math.PI / 2, 0, 0]}
+              onClick={(e) => {
+                if (interactiveZones && onTextZoneClick) {
+                  e.stopPropagation();
+                  onTextZoneClick('cassetteEdge');
+                }
+              }}
+              onPointerOver={(e) => {
+                if (interactiveZones && onTextZoneClick) {
+                  e.stopPropagation();
+                  document.body.style.cursor = 'zoom-in';
+                }
+              }}
+              onPointerOut={() => {
+                if (interactiveZones) document.body.style.cursor = 'default';
+              }}
+            >
+              <planeGeometry args={[SHELL_W - 0.34, SHELL_D - 0.044]} />
+              <meshStandardMaterial map={spineLabelTex} roughness={0.65} metalness={0.0} color="#ffffff" />
+            </mesh>
+            {[-0.8, -0.76, -0.72, 0.72, 0.76, 0.8].map((rx, idx) => (
+              <mesh key={`grip-${idx}`} position={[rx, -0.003, 0]}>
+                <boxGeometry args={[0.014, 0.008, SHELL_D - 0.04]} />
+                <meshStandardMaterial color="#16171a" roughness={0.78} />
+              </mesh>
+            ))}
+          </group>
 
-        {/* 2 deeply recessed white toothed drive gears with concentric rings & dark hollow centers */}
-        <BackDriveGear position={[-0.45, -0.035, 0.004]} />
-        <BackDriveGear position={[0.45, -0.035, 0.004]} />
+          {/* ======================== OVERHAULED BACK SHELL (-Z) ======================== */}
+          {backShellMat && (
+            <group position={[0, 0, -0.091]} rotation={[0, Math.PI, 0]}>
+              {/* Molded back panel with diagonal/chevron grip ribs, seam groove & MADE IN JAPAN */}
+              <mesh position={[0, -0.01, 0]} material={backShellMat} receiveShadow>
+                <planeGeometry args={[SHELL_W - 0.03, SHELL_H - 0.05]} />
+              </mesh>
 
-        {/* 5 deeply recessed dark screw wells with small metallic Phillips cross-head screws */}
-        {[
-          [-0.78, 0.34],
-          [0.78, 0.34],
-          [-0.78, -0.36],
-          [0.78, -0.36],
-          [0.0, -0.22],
-        ].map(([sx, sy], i) => (
-          <ScrewWell key={`well-${i}`} position={[sx, sy, 0.004]} />
-        ))}
-      </group>
+              {/* Recessed asymmetric mechanical cutouts along top edge (loading slots & lock notches) */}
+              {[
+                { x: -0.62, y: 0.37, w: 0.24, h: 0.055 },
+                { x: -0.28, y: 0.365, w: 0.14, h: 0.045 },
+                { x: 0.22, y: 0.365, w: 0.16, h: 0.048 },
+                { x: 0.56, y: 0.37, w: 0.26, h: 0.055 },
+                { x: 0.78, y: 0.33, w: 0.09, h: 0.08 },
+              ].map((cut, idx) => (
+                <group key={`cut-${idx}`} position={[cut.x, cut.y, 0.002]}>
+                  <mesh>
+                    <boxGeometry args={[cut.w, cut.h, 0.008]} />
+                    <meshStandardMaterial color="#0b0c0e" roughness={0.92} />
+                  </mesh>
+                </group>
+              ))}
+
+              {/* Recessed center optical sensor hole + vertical molded slot beneath it */}
+              <group position={[0, 0.055, 0.003]}>
+                <mesh position={[0, 0, 0.003]}>
+                  <torusGeometry args={[0.042, 0.0065, 10, 24]} />
+                  <meshStandardMaterial color="#34363b" roughness={0.44} />
+                </mesh>
+                <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0, -0.001]}>
+                  <cylinderGeometry args={[0.038, 0.035, 0.008, 20]} />
+                  <meshStandardMaterial color="#090a0c" roughness={0.94} />
+                </mesh>
+                {/* Vertical molded slot below optical sensor */}
+                <mesh position={[0, -0.14, -0.001]}>
+                  <boxGeometry args={[0.036, 0.17, 0.008]} />
+                  <meshStandardMaterial color="#0d0e10" roughness={0.92} />
+                </mesh>
+              </group>
+
+              {/* 2 deeply recessed white toothed drive gears with concentric rings & dark hollow centers */}
+              <BackDriveGear position={[-0.45, -0.035, 0.004]} />
+              <BackDriveGear position={[0.45, -0.035, 0.004]} />
+
+              {/* 5 deeply recessed dark screw wells with small metallic Phillips cross-head screws */}
+              {[
+                [-0.78, 0.34],
+                [0.78, 0.34],
+                [-0.78, -0.36],
+                [0.78, -0.36],
+                [0.0, -0.22],
+              ].map(([sx, sy], i) => (
+                <ScrewWell key={`well-${i}`} position={[sx, sy, 0.004]} />
+              ))}
+            </group>
+          )}
+        </>
+      )}
     </group>
   );
-};
+});
+CassetteModel.displayName = 'CassetteModel';

@@ -1,11 +1,13 @@
 import React from 'react';
-import { Volume2, VolumeX } from 'lucide-react';
+import { Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
 import type { ArchiveSettings } from '../../types/vhs';
 
 interface HeaderProps {
   settings: ArchiveSettings;
   soundMuted: boolean;
+  isFullscreen?: boolean;
   onToggleMute: () => void;
+  onToggleFullscreen?: () => void;
   onOpenSettings: () => void;
   onOpenLibrary: () => void;
   onOpenAdd: () => void;
@@ -14,7 +16,9 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   settings,
   soundMuted,
+  isFullscreen = false,
   onToggleMute,
+  onToggleFullscreen,
   onOpenSettings,
   onOpenLibrary,
   onOpenAdd,
@@ -79,8 +83,8 @@ export const Header: React.FC<HeaderProps> = ({
         )}
       </div>
 
-      {/* Right minimal OLED sound toggle (persisted in localStorage) */}
-      <div className="pointer-events-auto flex items-center gap-3">
+      {/* Right minimal OLED controls (SFX toggle + Fullscreen toggle) */}
+      <div className="pointer-events-auto flex items-center gap-2.5">
         {settings.headerRightText && (
           <span className="hidden font-mono text-[10px] tracking-[0.14em] text-white/40 sm:inline">
             {settings.headerRightText}
@@ -102,6 +106,23 @@ export const Header: React.FC<HeaderProps> = ({
           )}
           <span>{soundMuted ? 'SFX Off' : 'SFX On'}</span>
         </button>
+        {onToggleFullscreen && (
+          <button
+            id="btn-toggle-fullscreen"
+            type="button"
+            onClick={onToggleFullscreen}
+            title={isFullscreen ? 'Exit Fullscreen (F11)' : 'Enter Fullscreen (F11)'}
+            aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+            aria-pressed={isFullscreen}
+            className="flex h-[28px] w-[28px] items-center justify-center border border-white/18 bg-black/80 text-white/65 backdrop-blur-sm transition-colors hover:border-white/45 hover:text-white"
+          >
+            {isFullscreen ? (
+              <Minimize2 className="h-3.5 w-3.5" />
+            ) : (
+              <Maximize2 className="h-3.5 w-3.5" />
+            )}
+          </button>
+        )}
       </div>
     </header>
   );

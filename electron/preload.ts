@@ -32,6 +32,13 @@ const vhsApi = {
   openUserDataFolder: (): Promise<void> => ipcRenderer.invoke('shell:openUserData'),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('shell:openExternal', url),
   quitApp: (): Promise<void> => ipcRenderer.invoke('app:quit'),
+  isFullscreen: (): Promise<boolean> => ipcRenderer.invoke('app:isFullscreen'),
+  toggleFullscreen: (): Promise<boolean> => ipcRenderer.invoke('app:toggleFullscreen'),
+  onFullscreenChanged: (cb: (isFullscreen: boolean) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, full: boolean) => cb(full);
+    ipcRenderer.on('app:fullscreenChanged', handler);
+    return () => ipcRenderer.removeListener('app:fullscreenChanged', handler);
+  },
   cacheTrailer: (payload: {
     entryId: string;
     url: string;

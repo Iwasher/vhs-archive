@@ -28,7 +28,7 @@ interface QueueJob {
   run: () => Promise<void>;
 }
 
-const MAX_CACHE_TEXTURES = 96;
+const MAX_CACHE_TEXTURES = 72;
 const MAX_JOBS_PER_FRAME = 2;
 
 const textureCache = new Map<string, CachedEntry>();
@@ -128,7 +128,7 @@ function slotDimensions(slot: TextureSlot, tier: TextureTier): [number, number] 
       case 'backCover':
         return [354, 640]; // crisp shelf-friendly resolution (~640px tall)
       case 'spine':
-        return [90, 640];
+        return [89, 640];
       case 'cassetteLabel':
         return [512, 192];
       case 'cassetteSpine':
@@ -173,14 +173,20 @@ function createPalettePlaceholder(primaryHex: string, secondaryHex: string): THR
   return configureTexture(new THREE.CanvasTexture(c), true) as THREE.CanvasTexture;
 }
 
-function buildProceduralCanvas(entry: VhsEntry, slot: TextureSlot, wear: number): HTMLCanvasElement {
+function buildProceduralCanvas(
+  entry: VhsEntry,
+  slot: TextureSlot,
+  wear: number,
+  tier: TextureTier = 'full'
+): HTMLCanvasElement {
+  const coverScale = tier === 'shelf' ? 640 / 1880 : 1;
   switch (slot) {
     case 'frontCover':
-      return generateFrontCoverCanvas(entry, wear);
+      return generateFrontCoverCanvas(entry, wear, coverScale);
     case 'backCover':
-      return generateBackCoverCanvas(entry, wear);
+      return generateBackCoverCanvas(entry, wear, coverScale);
     case 'spine':
-      return generateSpineCanvas(entry, wear);
+      return generateSpineCanvas(entry, wear, coverScale);
     case 'cassetteLabel':
       return generateCassetteLabelCanvas(entry);
     case 'cassetteSpine':
@@ -415,7 +421,7 @@ export function getVhsSlotTexture(
           finalCanvas = await decodeAndCompositeCustom(customUrl, entry, slot, wear, tier);
         } else {
           const [w, h] = slotDimensions(slot, tier);
-          const rawCanvas = buildProceduralCanvas(entry, slot, wear);
+          const rawCanvas = buildProceduralCanvas(entry, slot, wear, tier);
           finalCanvas = scaleCanvas(rawCanvas, w, h);
         }
 
