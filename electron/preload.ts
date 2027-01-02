@@ -4,11 +4,13 @@ import type {
   ArchiveDatabase,
   ExportImportResult,
   SaveAssetResult,
+  SyncAlbumResult,
   SyncSeriesResult,
   TrailerCachedEvent,
   TrailerCacheResult,
   TrailerCacheState,
   VhsSeason,
+  VhsTrack,
 } from './types';
 
 const vhsApi = {
@@ -61,6 +63,14 @@ const vhsApi = {
     localPath?: string;
     localPathType?: 'file' | 'folder';
   }): Promise<SyncSeriesResult> => ipcRenderer.invoke('series:syncEpisodes', payload),
+  scanAlbumFolder: (folderPath: string): Promise<VhsTrack[]> =>
+    ipcRenderer.invoke('album:scanFolder', folderPath),
+  syncAlbumTracks: (payload: {
+    id: string;
+    tracks?: VhsTrack[];
+    localPath?: string;
+    localPathType?: 'file' | 'folder';
+  }): Promise<SyncAlbumResult> => ipcRenderer.invoke('album:syncTracks', payload),
   onTrailerProgress: (cb: (state: TrailerCacheState) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, state: TrailerCacheState) => cb(state);
     ipcRenderer.on('trailer:progress', handler);

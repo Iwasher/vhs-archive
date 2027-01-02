@@ -318,3 +318,178 @@ export function syncSeriesEpisodes(entry: {
     addedCount,
   };
 }
+
+const AUDIO_VIDEO_EXTS = new Set([
+  '.flac',
+  '.mp3',
+  '.wav',
+  '.m4a',
+  '.aac',
+  '.ogg',
+  '.opus',
+  '.alac',
+  '.aiff',
+  '.mp4',
+  '.mkv',
+  '.webm',
+  '.mov',
+  '.lnk',
+]);
+
+function parseTrackFromFilename(filename: string): { trackNumber: number | null; title: string } {
+  const ext = path.extname(filename);
+  const base = path.basename(filename, ext);
+
+  // Match "1-02 Title", "01 - Title", "01. Title", "Track 02 - Title"
+  const discTrack = /^\s*(\d{1,2})[-.](\d{2,3})[\s._-]+(.+)$/i.exec(base);
+  if (discTrack) {
+    const disc = parseInt(discTrack[1], 10);
+    const tr = parseInt(discTrack[2], 10);
+    return {
+      trackNumber: disc > 1 ? (disc - 1) * 20 + tr : tr,
+      title: cleanTitle(discTrack[3]) || filename,
+    };
+  }
+
+  const trackPrefix = /^\s*(?:track\s*)?0*(\d{1,3})[\s._-]+(.+)$/i.exec(base);
+  if (trackPrefix) {
+    const tr = parseInt(trackPrefix[1], 10);
+    if (tr > 0 && tr < 500) {
+      return {
+        trackNumber: tr,
+        title: cleanTitle(trackPrefix[2]) || filename,
+      };
+    }
+  }
+
+  return {
+    trackNumber: null,
+    title: cleanTitle(base) || filename,
+  };
+}
+
+function walkAlbumFolder(
+  dirPath: string,
+  depth: number,
+  collected: Array<{ trackNumber: number | null; title: string; localPath: string; thumbnail?: string }>
+): void {
+  if (depth > 3) return;
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dirPath, { withFileTypes: true });
+  } catch {
+    return;
+  }
+
+  for (const dirent of entries) {
+    if (dirent.name.startsWith('.')) continue;
+    const fullPath = path.join(dirPath, dirent.name);
+    if (dirent.isDirectory()) {
+      const lower = dirent.name.toLowerCase();
+      if (lower === 'artwork' || lower === 'scans' || lower === 'covers' || lower === 'thumbs') {
+        continue;
+      }
+      walkAlbumFolder(fullPath, depth + 1, collected);
+    } else if (dirent.isFile()) {
+      const ext = path.extname(dirent.name).toLowerCase();
+      if (!AUDIO_VIDEO_EXTS.has(ext)) continue;
+      const parsed = parseTrackFromFilename(dirent.name);
+      collected.push({
+        trackNumber: parsed.trackNumber,
+        title: parsed.title,
+        localPath: fullPath,
+        thumbnail: findSidecarThumbnail(fullPath),
+      });
+    }
+  }
+}
+
+export function scanAlbumFolder(rootFolderPath: string): import('./types').VhsTrack[] {
+  if (!rootFolderPath || typeof rootFolderPath !== 'string') return [];
+  if (!fs.existsSync(rootFolderPath)) return [];
+  try {
+    if (!fs.statSync(rootFolderPath).isDirectory()) return [];
+  } catch {
+    return [];
+  }
+
+  const raw: Array<{ trackNumber: number | null; title: string; localPath: string; thumbnail?: string }> = [];
+  walkAlbumFolder(rootFolderPath, 0, raw);
+
+  raw.sort((a, b) => {
+    if (a.trackNumber !== null && b.trackNumber !== null && a.trackNumber !== b.trackNumber) {
+      return a.trackNumber - b.trackNumber;
+    }
+    if (a.trackNumber !== null && b.trackNumber === null) return -1;
+    if (a.trackNumber === null && b.trackNumber !== null) return 1;
+    return a.title.localeCompare(b.title, undefined, { numeric: true });
+  });
+
+  let seq = 1;
+  return raw.map((item) => {
+    const num = item.trackNumber ?? seq;
+    seq = Math.max(seq + 1, num + 1);
+    return {
+      trackNumber: num,
+      title: item.title,
+      localPath: item.localPath,
+      thumbnail: item.thumbnail,
+    };
+  });
+}
+
+export function syncAlbumTracks(entry: {
+  id: string;
+  tracks?: import('./types').VhsTrack[];
+  localPath?: string;
+  localPathType?: 'file' | 'folder';
+}): import('./types').SyncAlbumResult {
+  const originalTracks = Array.isArray(entry.tracks) ? entry.tracks : [];
+  let removedCount = 0;
+  let addedCount = 0;
+
+  const byPath = new Map<string, import('./types').VhsTrack>();
+  const prevByNum = new Map<number, import('./types').VhsTrack>();
+
+  for (const tr of originalTracks) {
+    if (!tr) continue;
+    prevByNum.set(tr.trackNumber, tr);
+    // Keep track rows that either don't use a localPath yet (editorial tracklist) or still exist on disk
+    if (tr.localPath && !fs.existsSync(tr.localPath)) {
+      removedCount += 1;
+      continue;
+    }
+    const key = tr.localPath ? normalizePathKey(tr.localPath) : `editorial:${tr.trackNumber}`;
+    byPath.set(key, { ...tr });
+  }
+
+  if (entry.localPathType === 'folder' && entry.localPath && fs.existsSync(entry.localPath)) {
+    const scanned = scanAlbumFolder(entry.localPath);
+    for (const sc of scanned) {
+      const key = normalizePathKey(sc.localPath);
+      if (byPath.has(key)) continue;
+      // Drop pure editorial placeholder at same trackNumber when superseded by a scanned disk file
+      const editorialKey = `editorial:${sc.trackNumber}`;
+      const prev = byPath.get(editorialKey) || prevByNum.get(sc.trackNumber);
+      if (byPath.has(editorialKey)) {
+        byPath.delete(editorialKey);
+      }
+      byPath.set(key, {
+        ...sc,
+        title: prev?.title || sc.title,
+        duration: prev?.duration || sc.duration,
+        thumbnail: prev?.thumbnail || sc.thumbnail,
+        musicVideoUrl: prev?.musicVideoUrl,
+      });
+      addedCount += 1;
+    }
+  }
+
+  const tracks = [...byPath.values()].sort((a, b) => {
+    if (a.trackNumber !== b.trackNumber) return a.trackNumber - b.trackNumber;
+    return a.title.localeCompare(b.title, undefined, { numeric: true });
+  });
+
+  const changed = removedCount > 0 || addedCount > 0 || tracks.length !== originalTracks.length;
+  return { tracks, changed, removedCount, addedCount };
+}

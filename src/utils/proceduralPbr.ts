@@ -817,3 +817,79 @@ export function getAoGradientTexture(): THREE.CanvasTexture {
   pbrCache.set(key, { map: tex, roughnessMap: tex, normalMap: tex });
   return tex;
 }
+
+/**
+ * Radial optical disc micro-groove normal + roughness maps for realistic CD diffraction reflections.
+ */
+export function getCdDiscPbr(anisotropy = 8): PbrMapSet {
+  const key = 'cd-disc-grooves-v1';
+  let base = pbrCache.get(key);
+  if (!base) {
+    const size = 512;
+    const height = new Float32Array(size * size);
+    const rough = new Float32Array(size * size);
+    const cx = size * 0.5;
+    const cy = size * 0.5;
+
+    for (let y = 0; y < size; y++) {
+      const dy = (y - cy) / cx;
+      for (let x = 0; x < size; x++) {
+        const dx = (x - cx) / cx;
+        const r = Math.sqrt(dx * dx + dy * dy);
+        const angle = Math.atan2(dy, dx);
+        const idx = y * size + x;
+        // Fine concentric optical track bands + subtle anisotropic sweep
+        const band = Math.sin(r * 190) * 0.5 + 0.5;
+        const sweep = Math.sin(angle * 2) * 0.08;
+        height[idx] = 0.5 + band * 0.16;
+        rough[idx] = Math.max(0.08, Math.min(0.32, 0.16 + band * 0.08 + sweep));
+      }
+    }
+
+    base = {
+      roughnessMap: buildGrayscaleCanvasTex(rough, size),
+      normalMap: buildNormalFromHeight(height, size, 1.3),
+    };
+    base.roughnessMap.wrapS = THREE.ClampToEdgeWrapping;
+    base.roughnessMap.wrapT = THREE.ClampToEdgeWrapping;
+    base.normalMap.wrapS = THREE.ClampToEdgeWrapping;
+    base.normalMap.wrapT = THREE.ClampToEdgeWrapping;
+    pbrCache.set(key, base);
+  }
+
+  return {
+    roughnessMap: configureRepeat(base.roughnessMap, 1, 1, anisotropy, false, key),
+    normalMap: configureRepeat(base.normalMap, 1, 1, anisotropy, false, key),
+  };
+}
+
+/**
+ * Molded clear polycarbonate jewel-case hinge rib normal/roughness set.
+ */
+export function getJewelHingePbr(anisotropy = 8): PbrMapSet {
+  const key = 'cd-jewel-ribs-v1';
+  let base = pbrCache.get(key);
+  if (!base) {
+    const size = 256;
+    const height = new Float32Array(size * size);
+    const rough = new Float32Array(size * size);
+    for (let y = 0; y < size; y++) {
+      const v = y / size;
+      const rib = Math.sin(v * 28 * Math.PI * 2) * 0.5 + 0.5;
+      for (let x = 0; x < size; x++) {
+        const idx = y * size + x;
+        height[idx] = 0.35 + rib * 0.55;
+        rough[idx] = 0.14 + rib * 0.18;
+      }
+    }
+    base = {
+      roughnessMap: buildGrayscaleCanvasTex(rough, size),
+      normalMap: buildNormalFromHeight(height, size, 1.8),
+    };
+    pbrCache.set(key, base);
+  }
+  return {
+    roughnessMap: configureRepeat(base.roughnessMap, 1, 1, anisotropy, false, key),
+    normalMap: configureRepeat(base.normalMap, 1, 1, anisotropy, false, key),
+  };
+}

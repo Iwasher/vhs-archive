@@ -121,7 +121,40 @@ function slotToWearSurface(slot: TextureSlot): WearSurface {
   return 'cassette';
 }
 
-function slotDimensions(slot: TextureSlot, tier: TextureTier): [number, number] {
+function slotDimensions(
+  slot: TextureSlot,
+  tier: TextureTier,
+  mediaType: 'vhs' | 'cd' = 'vhs'
+): [number, number] {
+  if (mediaType === 'cd') {
+    if (tier === 'shelf') {
+      switch (slot) {
+        case 'frontCover':
+          return [440, 440];
+        case 'backCover':
+          return [506, 440];
+        case 'spine':
+          return [64, 512];
+        case 'cassetteLabel':
+          return [512, 512];
+        case 'cassetteSpine':
+          return [512, 128];
+      }
+    }
+    switch (slot) {
+      case 'frontCover':
+        return [1024, 1024];
+      case 'backCover':
+        return [1180, 1024];
+      case 'spine':
+        return [96, 1024];
+      case 'cassetteLabel':
+        return [1024, 1024];
+      case 'cassetteSpine':
+        return [1024, 256];
+    }
+  }
+
   if (tier === 'shelf') {
     switch (slot) {
       case 'frontCover':
@@ -158,7 +191,7 @@ function simpleHash(str: string): number {
 }
 
 /**
- * Tiny instant zero-lag placeholder texture tinted with each tape's palette.primary & palette.secondary.
+ * Tiny instant zero-lag placeholder texture tinted with each tape/disc palette.primary & palette.secondary.
  */
 function createPalettePlaceholder(primaryHex: string, secondaryHex: string): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -179,7 +212,14 @@ function buildProceduralCanvas(
   wear: number,
   tier: TextureTier = 'full'
 ): HTMLCanvasElement {
-  const coverScale = tier === 'shelf' ? 640 / 1880 : 1;
+  const isCd = entry.mediaType === 'cd';
+  const coverScale = isCd
+    ? tier === 'shelf'
+      ? 440 / 1024
+      : 1
+    : tier === 'shelf'
+      ? 640 / 1880
+      : 1;
   switch (slot) {
     case 'frontCover':
       return generateFrontCoverCanvas(entry, wear, coverScale);
@@ -217,7 +257,8 @@ async function decodeAndCompositeCustom(
   wear: number,
   tier: TextureTier
 ): Promise<HTMLCanvasElement> {
-  const [w, h] = slotDimensions(slot, tier);
+  const mediaType = entry.mediaType === 'cd' ? 'cd' : 'vhs';
+  const [w, h] = slotDimensions(slot, tier, mediaType);
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -270,6 +311,21 @@ async function decodeAndCompositeCustom(
       img.onerror = (err) => reject(err);
       img.src = url;
     });
+  }
+
+  if (mediaType === 'cd') {
+    if (slot === 'cassetteLabel') {
+      // Carve crisp transparent outer circle + center stacking hub cutout so custom square art wraps cleanly onto a 3D CD!
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-in';
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(w / 2, h / 2, w * 0.486, 0, Math.PI * 2);
+      ctx.arc(w / 2, h / 2, w * 0.165, 0, Math.PI * 2, true);
+      ctx.fill();
+      ctx.restore();
+    }
+    return canvas;
   }
 
   const wearStrength =
@@ -331,9 +387,11 @@ function enqueueJob(key: string, priority: number, run: () => Promise<void>): vo
 function buildSlotCacheKey(entry: VhsEntry, slot: TextureSlot, wear: number): string {
   const customUrl = entry.textures[slot];
   const wearKey = Math.round(wear * 10);
+  const mType = entry.mediaType || 'vhs';
+  const trackCount = entry.tracks?.length ?? 0;
   return customUrl
-    ? `custom:${entry.id}:${slot}:${customUrl}:${wearKey}`
-    : `proc:${entry.id}:${slot}:${entry.updatedAt}:${entry.title}:${entry.subtitle}:${entry.year}:${entry.palette.primary}:${entry.palette.accent}:${wearKey}`;
+    ? `custom:${entry.id}:${mType}:${slot}:${customUrl}:${wearKey}`
+    : `proc:${entry.id}:${mType}:${slot}:${entry.updatedAt}:${entry.title}:${entry.subtitle}:${entry.artist || ''}:${entry.year}:${entry.palette.primary}:${entry.palette.accent}:${trackCount}:${wearKey}`;
 }
 
 function buildFlapCacheKey(entry: VhsEntry, wear: number): string {
@@ -366,7 +424,7 @@ function commitFreshTexture(
 }
 
 /**
- * Non-blocking async & lazy VHS texture getter.
+ * Non-blocking async & lazy VHS/CD texture getter.
  * Immediately returns the current cached texture (starting as a 16x16 palette placeholder)
  * and queues a staggered requestAnimationFrame job when upgrades are needed.
  */
@@ -380,6 +438,7 @@ export function getVhsSlotTexture(
 ): THREE.Texture {
   const customUrl = entry.textures[slot];
   const cacheKey = buildSlotCacheKey(entry, slot, wear);
+  const mediaType = entry.mediaType === 'cd' ? 'cd' : 'vhs';
 
   let cached = textureCache.get(cacheKey);
   if (!cached) {
@@ -420,7 +479,7 @@ export function getVhsSlotTexture(
         if (customUrl) {
           finalCanvas = await decodeAndCompositeCustom(customUrl, entry, slot, wear, tier);
         } else {
-          const [w, h] = slotDimensions(slot, tier);
+          const [w, h] = slotDimensions(slot, tier, mediaType);
           const rawCanvas = buildProceduralCanvas(entry, slot, wear, tier);
           finalCanvas = scaleCanvas(rawCanvas, w, h);
         }
@@ -446,7 +505,21 @@ export function useVhsSlotTexture(
 ): THREE.Texture {
   const cacheKey = useMemo(
     () => buildSlotCacheKey(entry, slot, wear),
-    [entry.id, entry.textures[slot], entry.updatedAt, entry.title, entry.subtitle, entry.year, entry.palette.primary, entry.palette.accent, slot, wear]
+    [
+      entry.id,
+      entry.mediaType,
+      entry.textures[slot],
+      entry.updatedAt,
+      entry.title,
+      entry.subtitle,
+      entry.artist,
+      entry.year,
+      entry.tracks?.length,
+      entry.palette.primary,
+      entry.palette.accent,
+      slot,
+      wear,
+    ]
   );
 
   const [tex, setTex] = useState<THREE.Texture>(() =>

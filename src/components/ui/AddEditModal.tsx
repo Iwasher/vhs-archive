@@ -2,7 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { FolderOpen, FileUp, RotateCcw, Upload, X } from 'lucide-react';
 import {
   CASE_STYLE_META,
+  type ArchiveMediaType,
   type CaseStyle,
+  type CdTrayTone,
   type TextureSlot,
   type VhsEntry,
   type VhsPalette,
@@ -13,7 +15,9 @@ import { generatePreviewDataUrl } from '../../utils/textureCache';
 interface AddEditModalProps {
   open: boolean;
   initialEntry: VhsEntry | null;
+  activeSection: ArchiveMediaType;
   categories: string[];
+  cdCategories: string[];
   defaultCaseStyle: CaseStyle;
   wearLevel: number;
   onClose: () => void;
@@ -27,12 +31,12 @@ const PALETTE_PRESETS: { name: string; palette: VhsPalette }[] = [
     palette: { primary: '#b82e25', secondary: '#181412', accent: '#d96c2b', text: '#f5f0e6', paper: '#ded5c5' },
   },
   {
-    name: 'Cobalt Noir',
-    palette: { primary: '#1f3668', secondary: '#0d1527', accent: '#d9483b', text: '#f2eee6', paper: '#e3ded2' },
+    name: 'Kid B Glacial',
+    palette: { primary: '#233b3e', secondary: '#0d1517', accent: '#d98a4e', text: '#f2f1ed', paper: '#dcdbd4' },
   },
   {
-    name: 'Solaris Teal',
-    palette: { primary: '#1b3d3e', secondary: '#0d1a1c', accent: '#d98a3b', text: '#f0e7d8', paper: '#e0d6c2' },
+    name: 'Cobalt Noir',
+    palette: { primary: '#1f3668', secondary: '#0d1527', accent: '#d9483b', text: '#f2eee6', paper: '#e3ded2' },
   },
   {
     name: 'Obsidian Gold',
@@ -48,7 +52,7 @@ const PALETTE_PRESETS: { name: string; palette: VhsPalette }[] = [
   },
 ];
 
-const TEXTURE_SLOTS: { slot: TextureSlot; label: string; hint: string; aspect: string }[] = [
+const VHS_TEXTURE_SLOTS: { slot: TextureSlot; label: string; hint: string; aspect: string }[] = [
   { slot: 'frontCover', label: 'Front Cover', hint: '1040 × 1880', aspect: 'aspect-[104/188]' },
   { slot: 'backCover', label: 'Back Cover', hint: '1040 × 1880', aspect: 'aspect-[104/188]' },
   { slot: 'spine', label: 'Spine', hint: '260 × 1880', aspect: 'aspect-[26/188]' },
@@ -56,27 +60,44 @@ const TEXTURE_SLOTS: { slot: TextureSlot; label: string; hint: string; aspect: s
   { slot: 'cassetteSpine', label: 'Cassette Edge', hint: '1024 × 160', aspect: 'aspect-[1024/160]' },
 ];
 
-function createEmptyEntry(categories: string[], defaultStyle: CaseStyle): VhsEntry {
+const CD_TEXTURE_SLOTS: { slot: TextureSlot; label: string; hint: string; aspect: string }[] = [
+  { slot: 'frontCover', label: 'Front Booklet', hint: '1024 × 1024', aspect: 'aspect-square' },
+  { slot: 'backCover', label: 'Rear Inlay Card', hint: '1180 × 1024', aspect: 'aspect-[118/102]' },
+  { slot: 'spine', label: 'Jewel Spine', hint: '96 × 1024', aspect: 'aspect-[16/100]' },
+  { slot: 'cassetteLabel', label: 'Disc Face Print', hint: '1024 × 1024', aspect: 'aspect-square' },
+  { slot: 'cassetteSpine', label: 'Inner Plate', hint: '1024 × 256', aspect: 'aspect-[4/1]' },
+];
+
+function createEmptyEntry(
+  mediaType: ArchiveMediaType,
+  categories: string[],
+  defaultStyle: CaseStyle
+): VhsEntry {
   const now = new Date().toISOString();
+  const isCd = mediaType === 'cd';
   return {
-    id: `vhs-${Date.now()}`,
+    id: `${isCd ? 'cd' : 'vhs'}-${Date.now()}`,
+    mediaType,
     title: '',
     subtitle: '',
     year: String(new Date().getFullYear()),
-    category: categories[0] || '1980s',
+    category: categories[0] || (isCd ? 'Electronic' : '1980s'),
     tags: [],
     director: '',
-    runtime: '120 MIN',
-    format: 'SP / NTSC / HI-FI',
-    studio: 'ARCHIVE VIDEO',
-    catalogNumber: `VHA-${Math.floor(100 + Math.random() * 899)}`,
-    rating: 'NR',
+    artist: '',
+    runtime: isCd ? '48:00' : '120 MIN',
+    format: isCd ? 'CDDA / STEREO / 44.1KHZ' : 'SP / NTSC / HI-FI',
+    studio: isCd ? 'DISC ARCHIVE' : 'ARCHIVE VIDEO',
+    label: isCd ? 'DISC ARCHIVE' : undefined,
+    catalogNumber: `${isCd ? 'ARC' : 'VHA'}-${Math.floor(100 + Math.random() * 899)}`,
+    rating: isCd ? 'LP' : 'NR',
     description: '',
-    caseStyle: defaultStyle,
-    palette: { ...PALETTE_PRESETS[0].palette },
+    caseStyle: isCd ? 'clamshell' : defaultStyle,
+    cdTrayTone: isCd ? 'dark' : undefined,
+    palette: { ...(isCd ? PALETTE_PRESETS[1].palette : PALETTE_PRESETS[0].palette) },
     textures: {},
     localPath: '',
-    localPathType: 'file',
+    localPathType: isCd ? 'folder' : 'file',
     playAnimation: true,
     createdAt: now,
     updatedAt: now,
@@ -86,15 +107,20 @@ function createEmptyEntry(categories: string[], defaultStyle: CaseStyle): VhsEnt
 export const AddEditModal: React.FC<AddEditModalProps> = ({
   open,
   initialEntry,
+  activeSection,
   categories,
+  cdCategories,
   defaultCaseStyle,
   wearLevel,
   onClose,
   onSave,
   onRefetchTrailer,
 }) => {
+  const initCats = activeSection === 'cd' ? cdCategories : categories;
   const [draft, setDraft] = useState<VhsEntry>(() =>
-    initialEntry ? { ...initialEntry } : createEmptyEntry(categories, defaultCaseStyle)
+    initialEntry
+      ? { ...initialEntry, mediaType: initialEntry.mediaType || 'vhs' }
+      : createEmptyEntry(activeSection, initCats, defaultCaseStyle)
   );
   const [tagsInput, setTagsInput] = useState('');
   const [previews, setPreviews] = useState<Partial<Record<TextureSlot, string>>>({});
@@ -102,39 +128,50 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
   const [error, setError] = useState('');
   const [dragSlot, setDragSlot] = useState<TextureSlot | null>(null);
 
+  const isCd = draft.mediaType === 'cd';
+  const slotList = isCd ? CD_TEXTURE_SLOTS : VHS_TEXTURE_SLOTS;
+  const activeCategoryChoices = isCd ? cdCategories : categories;
+
   useEffect(() => {
     if (!open) return;
+    const baseType: ArchiveMediaType = initialEntry?.mediaType || activeSection;
+    const baseCats = baseType === 'cd' ? cdCategories : categories;
     const base = initialEntry
       ? {
           ...initialEntry,
+          mediaType: baseType,
           tags: [...initialEntry.tags],
           palette: { ...initialEntry.palette },
           textures: { ...initialEntry.textures },
         }
-      : createEmptyEntry(categories, defaultCaseStyle);
+      : createEmptyEntry(activeSection, baseCats, defaultCaseStyle);
     setDraft(base);
     setTagsInput(base.tags.join(', '));
     setError('');
     setActiveTab('details');
-  }, [open, initialEntry, categories, defaultCaseStyle]);
+  }, [open, initialEntry, activeSection, categories, cdCategories, defaultCaseStyle]);
 
   useEffect(() => {
     if (!open) return;
     const next: Partial<Record<TextureSlot, string>> = {};
     const previewDraft = {
       ...draft,
-      title: draft.title || 'UNTITLED TAPE',
+      title: draft.title || (draft.mediaType === 'cd' ? 'UNTITLED DISC' : 'UNTITLED TAPE'),
       subtitle: draft.subtitle || 'ORIGINAL ARCHIVE EDITION',
     };
-    for (const item of TEXTURE_SLOTS) {
+    const slots = draft.mediaType === 'cd' ? CD_TEXTURE_SLOTS : VHS_TEXTURE_SLOTS;
+    for (const item of slots) {
       next[item.slot] = generatePreviewDataUrl(previewDraft, item.slot, wearLevel);
     }
     setPreviews(next);
   }, [
     open,
+    draft.mediaType,
     draft.textures,
     draft.title,
     draft.subtitle,
+    draft.artist,
+    draft.label,
     draft.year,
     draft.director,
     draft.studio,
@@ -190,7 +227,7 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!draft.title.trim()) {
-      setError('Please enter a title for this VHS entry.');
+      setError(`Please enter a title for this ${isCd ? 'CD release' : 'VHS entry'}.`);
       setActiveTab('details');
       return;
     }
@@ -200,8 +237,13 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
       .filter(Boolean);
     onSave({
       ...draft,
+      mediaType: isCd ? 'cd' : 'vhs',
       title: draft.title.trim(),
       subtitle: draft.subtitle.trim() || `${draft.year} ARCHIVE`,
+      artist: isCd ? draft.artist?.trim() || draft.director?.trim() : draft.artist,
+      director: isCd ? draft.artist?.trim() || draft.director?.trim() : draft.director,
+      label: isCd ? draft.label?.trim() || draft.studio?.trim() : draft.label,
+      studio: isCd ? draft.label?.trim() || draft.studio?.trim() : draft.studio,
       tags,
       updatedAt: new Date().toISOString(),
     });
@@ -217,25 +259,71 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
               Upload & Customization Studio
             </p>
             <h2 className="mt-0.5 font-display text-2xl font-medium">
-              {initialEntry ? `Edit — ${initialEntry.title}` : 'Add New VHS Release'}
+              {initialEntry
+                ? `Edit — ${initialEntry.title}`
+                : isCd
+                  ? 'Add New CD Release'
+                  : 'Add New VHS Release'}
             </h2>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close modal"
-            className="p-1.5 text-white/45 hover:text-white"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          <div className="flex items-center gap-3">
+            {!initialEntry && (
+              <div className="flex border border-white/20 bg-black p-0.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      mediaType: 'vhs',
+                      category: categories[0] || '1980s',
+                      localPathType: 'file',
+                      cdTrayTone: undefined,
+                    }))
+                  }
+                  className={[
+                    'px-2.5 py-1 font-mono text-[9px] uppercase tracking-[0.14em]',
+                    !isCd ? 'bg-white font-semibold text-black' : 'text-white/50 hover:text-white',
+                  ].join(' ')}
+                >
+                  VHS Tape
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      mediaType: 'cd',
+                      category: cdCategories[0] || 'Electronic',
+                      localPathType: 'folder',
+                      cdTrayTone: prev.cdTrayTone || 'dark',
+                    }))
+                  }
+                  className={[
+                    'px-2.5 py-1 font-mono text-[9px] uppercase tracking-[0.14em]',
+                    isCd ? 'bg-white font-semibold text-black' : 'text-white/50 hover:text-white',
+                  ].join(' ')}
+                >
+                  Compact Disc
+                </button>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close modal"
+              className="p-1.5 text-white/45 hover:text-white"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
 
         {/* Tab Bar */}
         <div className="flex border-b border-white/12 px-6">
           {[
-            { id: 'details', label: '1. Physical Box & File' },
-            { id: 'artwork', label: '2. Cover & Cassette Wear' },
-            { id: 'focus', label: '3. Focus Decal, IMDb & Trailer' },
+            { id: 'details', label: isCd ? '1. Album, Tray & Files' : '1. Physical Box & File' },
+            { id: 'artwork', label: isCd ? '2. Booklet & Disc Print' : '2. Cover & Cassette Wear' },
+            { id: 'focus', label: isCd ? '3. Logo, Liner Notes & Music Video' : '3. Focus Decal, IMDb & Trailer' },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -264,8 +352,9 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
             {activeTab === 'focus' ? (
               <div className="space-y-5">
                 <p className="text-xs text-white/55">
-                  Configure the asymmetric Focus Mode logo decal and the separate overlay details
-                  shown when clicking the logo (independent from text printed on the VHS box).
+                  {isCd
+                    ? 'Configure the album logo decal, liner notes, score badge, and background Music Video URL cached via yt-dlp when opening this CD.'
+                    : 'Configure the asymmetric Focus Mode logo decal and the separate overlay details shown when clicking the logo (independent from text printed on the VHS box).'}
                 </p>
 
                 {/* Transparent Logo Decal Upload */}
@@ -308,44 +397,54 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.18em] text-white/50">
-                      IMDb Score (e.g. 8.4)
+                      {isCd ? 'Score / Review Rating (e.g. 9.6)' : 'IMDb Score (e.g. 8.4)'}
                     </label>
                     <input
                       className="gallery-input font-mono"
                       value={draft.imdbScore || ''}
                       onChange={(e) => setDraft({ ...draft, imdbScore: e.target.value })}
-                      placeholder="8.1"
+                      placeholder={isCd ? '9.6' : '8.1'}
                     />
                   </div>
                   <div>
                     <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.18em] text-white/50">
-                      Wave Callout Tagline
+                      Shelf Callout Tagline
                     </label>
                     <input
                       className="gallery-input"
                       value={draft.calloutNote || ''}
                       onChange={(e) => setDraft({ ...draft, calloutNote: e.target.value })}
-                      placeholder="e.g. mist-choked feudal macbeth"
+                      placeholder={
+                        isCd ? 'e.g. monolith glacial electronics' : 'e.g. mist-choked feudal macbeth'
+                      }
                     />
                   </div>
                 </div>
 
                 <div>
                   <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.18em] text-white/50">
-                    App Description / Editorial Notes (Separate from Box Synopsis)
+                    {isCd
+                      ? 'Liner Notes / Album Background (Focus Drawer)'
+                      : 'App Description / Editorial Notes (Separate from Box Synopsis)'}
                   </label>
                   <textarea
                     rows={4}
                     className="gallery-input resize-none"
                     value={draft.appDescription || ''}
                     onChange={(e) => setDraft({ ...draft, appDescription: e.target.value })}
-                    placeholder="Editorial notes, restoration context, or trivia shown inside the logo-triggered overlay..."
+                    placeholder={
+                      isCd
+                        ? 'Session chronology, gear notes, and album liner story shown inside Liner Notes...'
+                        : 'Editorial notes, restoration context, or trivia shown inside the logo-triggered overlay...'
+                    }
                   />
                 </div>
 
                 <div>
                   <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.18em] text-white/50">
-                    Trailer Slot (YouTube / Vimeo URL, Direct MP4, or Local File)
+                    {isCd
+                      ? 'Background Music Video URL (YouTube / TikTok / MP4 cached via yt-dlp)'
+                      : 'Trailer Slot (YouTube / Vimeo URL, Direct MP4, or Local File)'}
                   </label>
                   <div className="flex flex-col gap-2 sm:flex-row">
                     <input
@@ -359,7 +458,7 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
                         type="button"
                         onClick={() => onRefetchTrailer?.(draft.id, draft.trailerUrl!.trim())}
                         className="gallery-btn flex shrink-0 items-center justify-center gap-1.5"
-                        title="Re-fetch and re-cache trailer via yt-dlp"
+                        title="Re-fetch and re-cache video via yt-dlp"
                       >
                         <RotateCcw className="h-3.5 w-3.5" />
                         Re-fetch
@@ -380,24 +479,24 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
               <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
                 <div>
                   <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.18em] text-[#9b968c]">
-                    Title *
+                    {isCd ? 'Album Title *' : 'Title *'}
                   </label>
                   <input
                     className="gallery-input"
                     value={draft.title}
                     onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-                    placeholder="e.g. Seven Samurai"
+                    placeholder={isCd ? 'e.g. Kid B' : 'e.g. Seven Samurai'}
                   />
                 </div>
                 <div>
                   <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.18em] text-[#9b968c]">
-                    Subtitle / Original Title
+                    {isCd ? 'Subtitle / Pressing Edition' : 'Subtitle / Original Title'}
                   </label>
                   <input
                     className="gallery-input"
                     value={draft.subtitle}
                     onChange={(e) => setDraft({ ...draft, subtitle: e.target.value })}
-                    placeholder="e.g. SHICHININ NO SAMURAI / 七人の侍"
+                    placeholder={isCd ? 'e.g. DIALSILT / ARC-001' : 'e.g. SHICHININ NO SAMURAI / 七人の侍'}
                   />
                 </div>
 
@@ -410,7 +509,7 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
                       className="gallery-input"
                       value={draft.year}
                       onChange={(e) => setDraft({ ...draft, year: e.target.value })}
-                      placeholder="1954"
+                      placeholder="2000"
                     />
                   </div>
                   <div>
@@ -422,7 +521,7 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
                       value={draft.category}
                       onChange={(e) => setDraft({ ...draft, category: e.target.value })}
                     >
-                      {categories.map((cat) => (
+                      {activeCategoryChoices.map((cat) => (
                         <option key={cat} value={cat} className="bg-[#161616]">
                           {cat}
                         </option>
@@ -439,32 +538,59 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
                     className="gallery-input"
                     value={tagsInput}
                     onChange={(e) => setTagsInput(e.target.value)}
-                    placeholder="NOIR, HI-FI, STEREO"
+                    placeholder={isCd ? 'ELECTRONIC, AMBIENT, DDD' : 'NOIR, HI-FI, STEREO'}
                   />
                 </div>
 
-                <div>
-                  <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.18em] text-[#9b968c]">
-                    Director / Creator
-                  </label>
-                  <input
-                    className="gallery-input"
-                    value={draft.director || ''}
-                    onChange={(e) => setDraft({ ...draft, director: e.target.value })}
-                    placeholder="Akira Kurosawa"
-                  />
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.18em] text-[#9b968c]">
+                      {isCd ? 'Artist / Band' : 'Director / Creator'}
+                    </label>
+                    <input
+                      className="gallery-input"
+                      value={isCd ? draft.artist ?? draft.director ?? '' : draft.director || ''}
+                      onChange={(e) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          ...(isCd
+                            ? { artist: e.target.value, director: e.target.value }
+                            : { director: e.target.value }),
+                        }))
+                      }
+                      placeholder={isCd ? 'Dialsilt' : 'Akira Kurosawa'}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.18em] text-[#9b968c]">
+                      {isCd ? 'Record Label' : 'Studio / Distributor'}
+                    </label>
+                    <input
+                      className="gallery-input"
+                      value={isCd ? draft.label ?? draft.studio ?? '' : draft.studio || ''}
+                      onChange={(e) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          ...(isCd
+                            ? { label: e.target.value, studio: e.target.value }
+                            : { studio: e.target.value }),
+                        }))
+                      }
+                      placeholder={isCd ? 'DISC ARCHIVE' : 'CRITERION TAPE'}
+                    />
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-3 gap-2">
                   <div>
                     <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.18em] text-[#9b968c]">
-                      Runtime
+                      {isCd ? 'Length' : 'Runtime'}
                     </label>
                     <input
                       className="gallery-input"
                       value={draft.runtime || ''}
                       onChange={(e) => setDraft({ ...draft, runtime: e.target.value })}
-                      placeholder="120 MIN"
+                      placeholder={isCd ? '49:56' : '120 MIN'}
                     />
                   </div>
                   <div>
@@ -475,79 +601,124 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
                       className="gallery-input"
                       value={draft.catalogNumber || ''}
                       onChange={(e) => setDraft({ ...draft, catalogNumber: e.target.value })}
-                      placeholder="VHA-007"
+                      placeholder={isCd ? 'ARC-2000-001' : 'VHA-007'}
                     />
                   </div>
                   <div>
                     <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.18em] text-[#9b968c]">
-                      Rating
+                      {isCd ? 'Format Code' : 'Rating'}
                     </label>
                     <input
                       className="gallery-input"
                       value={draft.rating || ''}
                       onChange={(e) => setDraft({ ...draft, rating: e.target.value })}
-                      placeholder="PG"
+                      placeholder={isCd ? 'LP' : 'PG'}
                     />
                   </div>
                 </div>
 
                 <div className="md:col-span-2">
                   <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.18em] text-[#9b968c]">
-                    Full Description / Back Cover Synopsis
+                    {isCd
+                      ? 'Back Tray Inlay Summary'
+                      : 'Full Description / Back Cover Synopsis'}
                   </label>
                   <textarea
                     rows={3}
                     className="gallery-input resize-none"
                     value={draft.description}
                     onChange={(e) => setDraft({ ...draft, description: e.target.value })}
-                    placeholder="Write the archival synopsis displayed on the procedural back cover and inspection drawer..."
+                    placeholder="Write the archival copy displayed on the back cover / inlay..."
                   />
                 </div>
 
-                {/* Case Style Selector */}
-                <div className="md:col-span-2">
-                  <label className="mb-2 block font-mono text-[9px] uppercase tracking-[0.18em] text-[#9b968c]">
-                    3D Case Style & Opening Mechanism
-                  </label>
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                    {(['slipcase', 'clamshell', 'rigid_box'] as CaseStyle[]).map((style) => {
-                      const meta = CASE_STYLE_META[style];
-                      const active = draft.caseStyle === style;
-                      return (
-                        <button
-                          key={style}
-                          type="button"
-                          onClick={() => setDraft({ ...draft, caseStyle: style })}
-                          className={[
-                            'border p-3 text-left transition-all',
-                            active
-                              ? 'border-[#f0ede6] bg-[#f0ede6]/10'
-                              : 'border-[#f0ede6]/18 hover:border-[#f0ede6]/45',
-                          ].join(' ')}
-                        >
-                          <span className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-[#f0ede6]">
-                            {meta.label}
-                          </span>
-                          <span className="mt-1 block text-[10px] leading-snug text-[#9b968c]">
-                            {meta.description}
-                          </span>
-                        </button>
-                      );
-                    })}
+                {/* Case Style or Jewel Case Tray Tint Selector */}
+                {isCd ? (
+                  <div className="md:col-span-2">
+                    <label className="mb-2 block font-mono text-[9px] uppercase tracking-[0.18em] text-[#9b968c]">
+                      CD Jewel Case Tray Tint
+                    </label>
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                      {(
+                        [
+                          { id: 'dark', label: 'Smoked Obsidian', desc: 'Translucent charcoal inner tray (Kid B reference look)' },
+                          { id: 'clear', label: 'Crystal Polycarbonate', desc: 'See-through frosted acrylic tray showing rear inlay card' },
+                          { id: 'white', label: 'Archival Bone White', desc: 'Matte bone interior tray catching crisp edge reflections' },
+                        ] as { id: CdTrayTone; label: string; desc: string }[]
+                      ).map((opt) => {
+                        const active = (draft.cdTrayTone || 'dark') === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setDraft({ ...draft, cdTrayTone: opt.id })}
+                            className={[
+                              'border p-3 text-left transition-all',
+                              active
+                                ? 'border-[#f0ede6] bg-[#f0ede6]/10'
+                                : 'border-[#f0ede6]/18 hover:border-[#f0ede6]/45',
+                            ].join(' ')}
+                          >
+                            <span className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-[#f0ede6]">
+                              {opt.label}
+                            </span>
+                            <span className="mt-1 block text-[10px] leading-snug text-[#9b968c]">
+                              {opt.desc}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="md:col-span-2">
+                    <label className="mb-2 block font-mono text-[9px] uppercase tracking-[0.18em] text-[#9b968c]">
+                      3D Case Style & Opening Mechanism
+                    </label>
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                      {(['slipcase', 'clamshell', 'rigid_box'] as CaseStyle[]).map((style) => {
+                        const meta = CASE_STYLE_META[style];
+                        const active = draft.caseStyle === style;
+                        return (
+                          <button
+                            key={style}
+                            type="button"
+                            onClick={() => setDraft({ ...draft, caseStyle: style })}
+                            className={[
+                              'border p-3 text-left transition-all',
+                              active
+                                ? 'border-[#f0ede6] bg-[#f0ede6]/10'
+                                : 'border-[#f0ede6]/18 hover:border-[#f0ede6]/45',
+                            ].join(' ')}
+                          >
+                            <span className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-[#f0ede6]">
+                              {meta.label}
+                            </span>
+                            <span className="mt-1 block text-[10px] leading-snug text-[#9b968c]">
+                              {meta.description}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {/* Linked Local File / Folder */}
                 <div className="md:col-span-2">
                   <label className="mb-1.5 block font-mono text-[9px] uppercase tracking-[0.18em] text-[#9b968c]">
-                    Linked Local File or Folder (Desktop Launcher)
+                    {isCd
+                      ? 'Linked Album Folder or Audio File (Auto-scans FLAC/MP3/WAV tracks)'
+                      : 'Linked Local File or Folder (Desktop Launcher)'}
                   </label>
                   <div className="flex flex-col gap-2 sm:flex-row">
                     <input
                       className="gallery-input flex-1 font-mono text-[11px]"
                       value={draft.localPath}
                       onChange={(e) => setDraft({ ...draft, localPath: e.target.value })}
-                      placeholder="C:\Movies\film.mkv or C:\Games\Launcher.exe"
+                      placeholder={
+                        isCd ? 'B:\\Music\\Dialsilt\\Kid B' : 'C:\\Movies\\film.mkv or C:\\Games\\Launcher.exe'
+                      }
                     />
                     <button
                       type="button"
@@ -566,21 +737,23 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
                       Pick Folder
                     </button>
                   </div>
-                  <label className="mt-2.5 inline-flex cursor-pointer items-center gap-2 text-[11px] text-[#9b968c]">
-                    <input
-                      type="checkbox"
-                      checked={draft.playAnimation}
-                      onChange={(e) => setDraft({ ...draft, playAnimation: e.target.checked })}
-                      className="accent-[#c9382a]"
-                    />
-                    Play cassette eject animation before launching file
-                  </label>
+                  {!isCd && (
+                    <label className="mt-2.5 inline-flex cursor-pointer items-center gap-2 text-[11px] text-[#9b968c]">
+                      <input
+                        type="checkbox"
+                        checked={draft.playAnimation}
+                        onChange={(e) => setDraft({ ...draft, playAnimation: e.target.checked })}
+                        className="accent-[#c9382a]"
+                      />
+                      Play cassette eject animation before launching file
+                    </label>
+                  )}
                 </div>
 
                 {/* Palette Presets for Procedural Fallback Art */}
                 <div className="md:col-span-2">
                   <label className="mb-2 block font-mono text-[9px] uppercase tracking-[0.18em] text-[#9b968c]">
-                    Fallback Cover Palette
+                    Fallback Artwork Palette
                   </label>
                   <div className="flex flex-wrap gap-2">
                     {PALETTE_PRESETS.map((preset) => (
@@ -612,7 +785,7 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
                 </p>
 
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                  {TEXTURE_SLOTS.slice(0, 3).map(({ slot, label, hint, aspect }) => {
+                  {slotList.slice(0, 3).map(({ slot, label, hint, aspect }) => {
                     const hasCustom = Boolean(draft.textures[slot]);
                     return (
                       <div
@@ -674,9 +847,9 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
                   })}
                 </div>
 
-                {/* Cassette Label Slots */}
+                {/* Disc / Cassette Label Slots */}
                 <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  {TEXTURE_SLOTS.slice(3).map(({ slot, label, hint }) => {
+                  {slotList.slice(3).map(({ slot, label, hint }) => {
                     const hasCustom = Boolean(draft.textures[slot]);
                     return (
                       <div
@@ -702,7 +875,7 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
                         </div>
                         <div
                           onClick={() => void handlePickSlotImage(slot)}
-                          className="relative h-20 w-full cursor-pointer overflow-hidden border border-[#f0ede6]/15 bg-[#0c0c0c]"
+                          className="relative h-24 w-full cursor-pointer overflow-hidden border border-[#f0ede6]/15 bg-[#0c0c0c]"
                         >
                           {previews[slot] && (
                             <img

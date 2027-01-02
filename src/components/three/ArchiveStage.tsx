@@ -7,11 +7,13 @@ import * as THREE from 'three';
 import type { TextZoomZone, VhsEntry } from '../../types/vhs';
 import { setRendererAnisotropy } from '../../utils/textureCache';
 import { playShelfTick } from '../../utils/soundFx';
+import { CD_CASE_D, CD_CASE_H, CD_CASE_W, CdJewelCaseModel } from './CdJewelCaseModel';
 import { StudioLighting, type LightingSceneMode } from './StudioLighting';
 import { VcrModel } from './VcrModel';
 import { CASE_D, CASE_H, CASE_W, VhsCaseModel } from './VhsCaseModel';
 
 export type VcrPhase = 'idle' | 'eject' | 'align' | 'insert' | 'playing';
+export type CdFocusView = 'corner' | 'case';
 
 export interface ArchiveStageProps {
   entries: VhsEntry[];
@@ -23,12 +25,16 @@ export interface ArchiveStageProps {
   edgeScrollDisabled?: boolean;
   /** null = Browse Shelf mode, string = Focus Mode on that entry ID */
   focusedId: string | null;
-  /** 0 = closed, 1 = top flap/lid open + peek, 2 = box exited completely & bare horizontal tape centered */
+  /** 0 = closed, 1 = open flap/lid, 2 = box exited & bare tape/disc centered */
   focusStep: 0 | 1 | 2;
   /** Active text zoom zone (null = centered Focus view) */
   zoomZone: TextZoomZone | null;
   /** VCR insert-to-play choreography phase */
   vcrPhase: VcrPhase;
+  /** CD Focus presentation mode: spinning CD in bottom-right corner over music video vs centered 360° jewel case */
+  cdFocusView?: CdFocusView;
+  /** True while CD music video / spin motor is running */
+  cdPlaying?: boolean;
   /** Callback updating projected screen coords for floating leader-line callout */
   calloutAnchorRef: React.MutableRefObject<HTMLDivElement | null>;
   onActiveIndexChange: (index: number) => void;
@@ -39,6 +45,7 @@ export interface ArchiveStageProps {
   onEmptyClick: () => void;
   onRightClickStepBack: () => void;
   onEjectVcr?: () => void;
+  onToggleCdInspectView?: () => void;
 }
 
 // Shelf-only Browse camera (steady — zero mouse parallax)
@@ -53,11 +60,18 @@ const FOCUS_TARGET_CLOSED: [number, number, number] = [0, 0, 0];
 const FOCUS_CAM_BARE_TAPE: [number, number, number] = [0.12, 0.08, 3.15];
 const FOCUS_TARGET_BARE_TAPE: [number, number, number] = [0, 0, 0];
 
+// CD Corner Spin & 360° Jewel Case inspection framing
+const CD_CORNER_CAM: [number, number, number] = [0, 0, 5.45];
+const CD_CASE_CAM_CLOSED: [number, number, number] = [0.08, 0.06, 3.85];
+const CD_CASE_CAM_OPEN: [number, number, number] = [0.0, 0.05, 4.35];
+const CD_CASE_TARGET_OPEN: [number, number, number] = [-0.24, 0, 0];
+const CD_BARE_DISC_CAM: [number, number, number] = [0.06, 0.04, 2.75];
+
 // Sharp VC-779E playback stage showcase framing (centered)
 const VCR_CAM: [number, number, number] = [0.16, 0.28, 5.55];
 const VCR_TARGET: [number, number, number] = [0, -0.58, 0.18];
 
-// Shelf render window on each side of active tape (29 items max even on ultrawide 32:9 monitors)
+// Shelf render window on each side of active item (29 items max even on ultrawide 32:9 monitors)
 const SHELF_WINDOW_RADIUS = 14;
 
 // Text zoom views updated for centered horizontal bare tape at [0,0,0]
@@ -72,6 +86,16 @@ const TEXT_ZONE_VIEWS: Record<
   spineText: { pos: [-2.18, 0.02, 0.22], target: [-0.52, 0.0, 0] },
   cassetteLabel: { pos: [0.0, 0.0, 1.5], target: [0, -0.02, 0.08] },
   cassetteEdge: { pos: [0.0, -1.25, 0.85], target: [0, -0.45, 0] },
+  discLabel: { pos: [0.0, 0.0, 1.9], target: [0, 0, 0] },
+};
+
+const CD_TEXT_ZONE_VIEWS: Partial<
+  Record<TextZoomZone, { pos: [number, number, number]; target: [number, number, number] }>
+> = {
+  frontTitle: { pos: [-0.4, 0.0, 2.25], target: [-0.55, 0, 0] },
+  backSynopsis: { pos: [0.0, 0.0, -2.25], target: [0, 0, 0] },
+  spineText: { pos: [-2.2, 0.02, 0.25], target: [-0.68, 0, 0] },
+  discLabel: { pos: [0.04, 0.02, 1.88], target: [0, 0, 0] },
 };
 
 interface RowItemProps {
@@ -107,6 +131,7 @@ const RowItem: React.FC<RowItemProps> = memo(
     const groupRef = useRef<THREE.Group>(null);
     const tmpVec = useRef(new THREE.Vector3());
     const [hovered, setHovered] = useState(false);
+    const isCd = entry.mediaType === 'cd';
 
     useFrame((_, rawDelta) => {
       const delta = Math.min(rawDelta, 0.05);
@@ -119,20 +144,21 @@ const RowItem: React.FC<RowItemProps> = memo(
       const easedFocus = focus * focus * (3 - 2 * focus);
       const inFocusMode = Boolean(focusedId);
 
-      // Classic upright Shelf layout (steady — zero mouse parallax)
+      // Upright Shelf layout tuned cleanly for both VHS sleeves and sleek CD jewel cases
+      const pitch = isCd ? 0.31 : 0.46;
       const pushOut =
         diff === 0
           ? 0
           : Math.sign(diff) *
-            (inFocusMode ? 1.15 : 0.88) *
+            (inFocusMode ? 1.15 : isCd ? 1.02 : 0.88) *
             THREE.MathUtils.clamp(absDiff / 0.65, 0, 1);
-      const targetX = diff * 0.46 + pushOut;
+      const targetX = diff * pitch + pushOut;
       const targetY = easedFocus * 0.08;
-      const targetZ = easedFocus * 0.94;
+      const targetZ = easedFocus * (isCd ? 1.08 : 0.94);
 
-      const targetRotY = THREE.MathUtils.lerp(Math.PI / 2, 0.12, easedFocus);
-      const targetRotZ = THREE.MathUtils.lerp(0, 0.02, easedFocus);
-      const scaleTarget = THREE.MathUtils.lerp(0.95, 1.07, easedFocus);
+      const targetRotY = THREE.MathUtils.lerp(Math.PI / 2, isCd ? 0.16 : 0.12, easedFocus);
+      const targetRotZ = THREE.MathUtils.lerp(0, 0.015, easedFocus);
+      const scaleTarget = THREE.MathUtils.lerp(isCd ? 0.96 : 0.95, isCd ? 1.14 : 1.07, easedFocus);
 
       const smooth = 1 - Math.exp(-9.0 * delta);
       g.position.x = THREE.MathUtils.lerp(g.position.x, targetX, smooth);
@@ -147,7 +173,11 @@ const RowItem: React.FC<RowItemProps> = memo(
       g.scale.setScalar(s);
 
       if (isActive && !inFocusMode && onAnchorProject) {
-        tmpVec.current.set(CASE_W * 0.44, CASE_H * 0.40, CASE_D * 0.55);
+        tmpVec.current.set(
+          (isCd ? CD_CASE_W : CASE_W) * 0.44,
+          (isCd ? CD_CASE_H : CASE_H) * 0.40,
+          (isCd ? CD_CASE_D : CASE_D) * 0.55
+        );
         g.localToWorld(tmpVec.current);
         onAnchorProject(tmpVec.current);
       }
@@ -160,7 +190,7 @@ const RowItem: React.FC<RowItemProps> = memo(
     return (
       <group
         ref={groupRef}
-        position={[index * 0.46 + (index === 0 ? 0 : Math.sign(index) * 0.88), 0, 0]}
+        position={[index * (isCd ? 0.31 : 0.46) + (index === 0 ? 0 : Math.sign(index) * (isCd ? 1.02 : 0.88)), 0, 0]}
         onPointerOver={(e) => {
           if (focusedId) return;
           e.stopPropagation();
@@ -177,24 +207,44 @@ const RowItem: React.FC<RowItemProps> = memo(
           document.body.style.cursor = 'default';
         }}
       >
-        <VhsCaseModel
-          entry={entry}
-          wearLevel={wearLevel}
-          dimmed={shouldDim}
-          shelfPeek={!focusedId && isActive && entry.caseStyle === 'slipcase' ? 0.45 : 0}
-          useGsap={true}
-          textureTier={hovered || isActive ? 'full' : 'shelf'}
-          loadDetails={hovered}
-          loadPriority={loadPriority}
-          cassetteDetail={!focusedId && isActive && entry.caseStyle === 'slipcase' ? 'shelf' : 'none'}
-          onSelect={() => {
-            if (focusedId) return;
-            onDirectSelect(index, isActive);
-          }}
-        />
-        {/* Pure-black shadow receiver right beneath each tape so grounded contact shadows stay OLED-clean */}
-        <mesh position={[0, -CASE_H / 2 - 0.008, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-          <planeGeometry args={[CASE_W + 0.14, CASE_D + 0.14]} />
+        {isCd ? (
+          <CdJewelCaseModel
+            entry={entry}
+            wearLevel={wearLevel}
+            dimmed={shouldDim}
+            useGsap={true}
+            textureTier={hovered || isActive ? 'full' : 'shelf'}
+            loadDetails={hovered || isActive}
+            loadPriority={loadPriority}
+            onSelect={() => {
+              if (focusedId) return;
+              onDirectSelect(index, isActive);
+            }}
+          />
+        ) : (
+          <VhsCaseModel
+            entry={entry}
+            wearLevel={wearLevel}
+            dimmed={shouldDim}
+            shelfPeek={!focusedId && isActive && entry.caseStyle === 'slipcase' ? 0.45 : 0}
+            useGsap={true}
+            textureTier={hovered || isActive ? 'full' : 'shelf'}
+            loadDetails={hovered}
+            loadPriority={loadPriority}
+            cassetteDetail={!focusedId && isActive && entry.caseStyle === 'slipcase' ? 'shelf' : 'none'}
+            onSelect={() => {
+              if (focusedId) return;
+              onDirectSelect(index, isActive);
+            }}
+          />
+        )}
+        {/* Pure-black shadow receiver right beneath each item so grounded contact shadows stay OLED-clean */}
+        <mesh
+          position={[0, -(isCd ? CD_CASE_H : CASE_H) / 2 - 0.008, 0]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          receiveShadow
+        >
+          <planeGeometry args={[(isCd ? CD_CASE_W : CASE_W) + 0.14, (isCd ? CD_CASE_D : CASE_D) + 0.14]} />
           <shadowMaterial transparent opacity={0.45} />
         </mesh>
       </group>
@@ -227,11 +277,14 @@ const InnerStage: React.FC<InnerStageProps> = ({
   focusStep,
   zoomZone,
   vcrPhase,
+  cdFocusView = 'corner',
+  cdPlaying = true,
   calloutAnchorRef,
   onCaseClick,
   onCassetteClick,
   onTextZoneClick,
   onEjectVcr,
+  onToggleCdInspectView,
   targetScrollRef,
   scrollRef,
   lastReportedIdxRef,
@@ -251,13 +304,22 @@ const InnerStage: React.FC<InnerStageProps> = ({
   const camTween = useRef<gsap.core.Tween | null>(null);
   const tgtTween = useRef<gsap.core.Tween | null>(null);
   const viewOffsetXRef = useRef(0);
+  const viewOffsetYRef = useRef(0);
   const wasEdgeScrollingRef = useRef(false);
+  const cdCaseCalloutVec = useMemo(() => new THREE.Vector3(), []);
 
   const focusedEntry = focusedId ? entries.find((e) => e.id === focusedId) || null : null;
+  const isCdFocus = focusedEntry?.mediaType === 'cd';
+  const isCdCornerMode = isCdFocus && cdFocusView === 'corner';
 
   useEffect(() => {
     setRendererAnisotropy(gl);
   }, [gl]);
+
+  // Transparent clear only while focused on a CD (letting the background Music Video render behind the CD / translucent case); strict opaque #000000 everywhere else
+  useEffect(() => {
+    gl.setClearColor('#000000', isCdFocus ? 0 : 1);
+  }, [gl, isCdFocus]);
 
   // Clean up frustum view offset on unmount
   useEffect(() => {
@@ -269,7 +331,7 @@ const InnerStage: React.FC<InnerStageProps> = ({
     };
   }, [camera]);
 
-  // Camera choreography: Browse Shelf -> Focus Box (left-shifted via frustum offset) -> Bare Cassette -> Sharp VC-779E
+  // Camera choreography: Browse Shelf -> CD Corner Spin / 360° Jewel Case -> VHS Focus Box -> Sharp VC-779E
   useEffect(() => {
     camTween.current?.kill();
     tgtTween.current?.kill();
@@ -278,7 +340,25 @@ const InnerStage: React.FC<InnerStageProps> = ({
     let target: [number, number, number] = DEFAULT_BROWSE_TARGET;
 
     if (focusedEntry) {
-      if (vcrPhase !== 'idle') {
+      if (isCdFocus) {
+        if (cdFocusView === 'corner') {
+          pos = [...CD_CORNER_CAM];
+          target = [0, 0, 0];
+        } else if (zoomZone && (CD_TEXT_ZONE_VIEWS[zoomZone] || TEXT_ZONE_VIEWS[zoomZone])) {
+          const zView = CD_TEXT_ZONE_VIEWS[zoomZone] || TEXT_ZONE_VIEWS[zoomZone]!;
+          pos = [...zView.pos];
+          target = [...zView.target];
+        } else if (focusStep === 2) {
+          pos = [...CD_BARE_DISC_CAM];
+          target = [0, 0, 0];
+        } else if (focusStep === 1) {
+          pos = [...CD_CASE_CAM_OPEN];
+          target = [...CD_CASE_TARGET_OPEN];
+        } else {
+          pos = [...CD_CASE_CAM_CLOSED];
+          target = [0, 0, 0];
+        }
+      } else if (vcrPhase !== 'idle') {
         pos = [...VCR_CAM];
         target = [...VCR_TARGET];
       } else if (zoomZone && TEXT_ZONE_VIEWS[zoomZone]) {
@@ -306,7 +386,7 @@ const InnerStage: React.FC<InnerStageProps> = ({
       x: pos[0],
       y: pos[1],
       z: pos[2],
-      duration: focusedEntry ? 0.78 : 0.72,
+      duration: focusedEntry ? 0.72 : 0.72,
       ease: 'power3.inOut',
     });
 
@@ -315,7 +395,7 @@ const InnerStage: React.FC<InnerStageProps> = ({
         x: target[0],
         y: target[1],
         z: target[2],
-        duration: focusedEntry ? 0.78 : 0.72,
+        duration: focusedEntry ? 0.72 : 0.72,
         ease: 'power3.inOut',
         onUpdate: () => controlsRef.current?.update(),
       });
@@ -327,7 +407,7 @@ const InnerStage: React.FC<InnerStageProps> = ({
       camTween.current?.kill();
       tgtTween.current?.kill();
     };
-  }, [focusedEntry, focusStep, zoomZone, vcrPhase, camera]);
+  }, [focusedEntry, isCdFocus, cdFocusView, focusStep, zoomZone, vcrPhase, camera]);
 
   // Smooth hero entrance straight to [0, 0, 0]
   useEffect(() => {
@@ -360,36 +440,57 @@ const InnerStage: React.FC<InnerStageProps> = ({
   useFrame((_, rawDelta) => {
     const delta = Math.min(rawDelta, 0.05);
 
-    // Smooth frustum principal-point shift so focused VHS sits left-of-center opposite the video player
-    // while OrbitControls rotates 100% around the object's exact center axis!
+    // Smooth frustum principal-point shift:
+    // - VHS Focus: shift tape left-of-center opposite right-hand video player
+    // - CD Corner Focus: dock spinning disc cleanly into the bottom-right corner over music video
+    // - CD 360° Case Inspect: center cleanly at (0, 0)
     if (camera instanceof THREE.PerspectiveCamera) {
-      const wantRightColumnOffset =
-        Boolean(focusedEntry) && vcrPhase === 'idle' && !zoomZone && size.width >= 900;
-      const targetOffsetX = wantRightColumnOffset ? size.width * 0.175 : 0;
-      const prevOffset = viewOffsetXRef.current;
-      const nextOffset = THREE.MathUtils.lerp(
-        prevOffset,
-        targetOffsetX,
-        1 - Math.exp(-7.5 * delta)
-      );
-      viewOffsetXRef.current =
-        Math.abs(nextOffset - targetOffsetX) < 0.4 ? targetOffsetX : nextOffset;
+      let targetOffsetX = 0;
+      let targetOffsetY = 0;
+      if (isCdCornerMode) {
+        targetOffsetX = -(size.width >= 900 ? size.width * 0.345 : size.width * 0.285);
+        targetOffsetY = -(size.height >= 640 ? size.height * 0.245 : size.height * 0.22);
+      } else if (focusedEntry && !isCdFocus && vcrPhase === 'idle' && !zoomZone && size.width >= 900) {
+        targetOffsetX = size.width * 0.175;
+      }
 
-      if (Math.abs(viewOffsetXRef.current - prevOffset) > 0.05) {
-        if (Math.abs(viewOffsetXRef.current) < 0.5) {
+      const prevX = viewOffsetXRef.current;
+      const prevY = viewOffsetYRef.current;
+      const rate = 1 - Math.exp(-7.5 * delta);
+      const nextX = THREE.MathUtils.lerp(prevX, targetOffsetX, rate);
+      const nextY = THREE.MathUtils.lerp(prevY, targetOffsetY, rate);
+      viewOffsetXRef.current = Math.abs(nextX - targetOffsetX) < 0.4 ? targetOffsetX : nextX;
+      viewOffsetYRef.current = Math.abs(nextY - targetOffsetY) < 0.4 ? targetOffsetY : nextY;
+
+      if (
+        Math.abs(viewOffsetXRef.current - prevX) > 0.05 ||
+        Math.abs(viewOffsetYRef.current - prevY) > 0.05
+      ) {
+        if (Math.abs(viewOffsetXRef.current) < 0.5 && Math.abs(viewOffsetYRef.current) < 0.5) {
           camera.clearViewOffset();
         } else {
           camera.setViewOffset(
             size.width,
             size.height,
             viewOffsetXRef.current,
-            0,
+            viewOffsetYRef.current,
             size.width,
             size.height
           );
         }
         camera.updateProjectionMatrix();
       }
+    }
+
+    // Project callout anchor dot onto upper-right edge of 3D CD Jewel Case during 360° Case inspection
+    if (isCdFocus && cdFocusView === 'case' && !zoomZone && heroGroupRef.current && calloutAnchorRef.current) {
+      cdCaseCalloutVec.set(CD_CASE_W * 0.34, CD_CASE_H * 0.26, 0.04);
+      heroGroupRef.current.localToWorld(cdCaseCalloutVec);
+      cdCaseCalloutVec.project(camera);
+      const sx = (cdCaseCalloutVec.x * 0.5 + 0.5) * size.width;
+      const sy = (-cdCaseCalloutVec.y * 0.5 + 0.5) * size.height;
+      calloutAnchorRef.current.style.transform = `translate3d(${Math.round(sx)}px, ${Math.round(sy)}px, 0)`;
+      calloutAnchorRef.current.style.opacity = '1';
     }
 
     if (focusedEntry) {
@@ -458,7 +559,7 @@ const InnerStage: React.FC<InnerStageProps> = ({
       : 'focus'
     : 'shelf';
 
-  // Virtualized shelf slice: keep only tapes within viewport reach mounted for consistent high FPS on 100+ libraries
+  // Virtualized shelf slice: keep only items within viewport reach mounted for consistent high FPS on 100+ libraries
   const visibleWindowEntries = useMemo(() => {
     const start = Math.max(0, activeIndex - SHELF_WINDOW_RADIUS);
     const end = Math.min(entries.length - 1, activeIndex + SHELF_WINDOW_RADIUS);
@@ -471,8 +572,6 @@ const InnerStage: React.FC<InnerStageProps> = ({
 
   return (
     <>
-      <color attach="background" args={['#000000']} />
-
       <StudioLighting mode={sceneMode} vcrPlaying={vcrPhase === 'playing'} />
 
       <group ref={bgGroupRef} visible={!focusedEntry}>
@@ -502,37 +601,61 @@ const InnerStage: React.FC<InnerStageProps> = ({
 
       {focusedEntry && (
         <group ref={heroGroupRef}>
-          <VhsCaseModel
-            entry={focusedEntry}
-            wearLevel={wearLevel}
-            openProgress={focusStep >= 1 ? 1 : 0}
-            tapeExtract={focusStep === 2 ? 1 : 0}
-            vcrPhase={vcrPhase}
-            spinReels={focusStep === 2 || vcrPhase === 'playing'}
-            useGsap={true}
-            interactiveFocus={true}
-            textureTier="full"
-            loadDetails={true}
-            cassetteDetail="full"
-            onCaseClick={onCaseClick}
-            onCassetteClick={onCassetteClick}
-            onTextZoneClick={onTextZoneClick}
-          />
-
-          {vcrPhase !== 'idle' && (
-            <VcrModel
-              visible={true}
-              doorOpen={vcrPhase === 'align' || vcrPhase === 'insert'}
-              playing={vcrPhase === 'playing'}
-              onEjectClick={onEjectVcr}
+          {isCdFocus ? (
+            <CdJewelCaseModel
+              entry={focusedEntry}
+              wearLevel={wearLevel}
+              bareDiscOnly={cdFocusView === 'corner'}
+              openProgress={focusStep >= 1 ? 1 : 0}
+              discExtract={focusStep === 2 ? 1 : 0}
+              spinDisc={
+                cdFocusView === 'corner'
+                  ? Boolean(cdPlaying)
+                  : focusStep === 2 || (focusStep >= 1 && Boolean(cdPlaying))
+              }
+              useGsap={true}
+              interactiveFocus={cdFocusView === 'case'}
+              textureTier="full"
+              loadDetails={true}
+              onCaseClick={onCaseClick}
+              onDiscClick={cdFocusView === 'corner' ? onToggleCdInspectView : onCassetteClick}
+              onTextZoneClick={onTextZoneClick}
             />
+          ) : (
+            <>
+              <VhsCaseModel
+                entry={focusedEntry}
+                wearLevel={wearLevel}
+                openProgress={focusStep >= 1 ? 1 : 0}
+                tapeExtract={focusStep === 2 ? 1 : 0}
+                vcrPhase={vcrPhase}
+                spinReels={focusStep === 2 || vcrPhase === 'playing'}
+                useGsap={true}
+                interactiveFocus={true}
+                textureTier="full"
+                loadDetails={true}
+                cassetteDetail="full"
+                onCaseClick={onCaseClick}
+                onCassetteClick={onCassetteClick}
+                onTextZoneClick={onTextZoneClick}
+              />
+
+              {vcrPhase !== 'idle' && (
+                <VcrModel
+                  visible={true}
+                  doorOpen={vcrPhase === 'align' || vcrPhase === 'insert'}
+                  playing={vcrPhase === 'playing'}
+                  onEjectClick={onEjectVcr}
+                />
+              )}
+            </>
           )}
         </group>
       )}
 
       <OrbitControls
         ref={controlsRef}
-        enabled={Boolean(focusedEntry) && vcrPhase === 'idle'}
+        enabled={Boolean(focusedEntry) && vcrPhase === 'idle' && !isCdCornerMode}
         enableDamping
         dampingFactor={0.07}
         enablePan={false}
@@ -866,10 +989,17 @@ export const ArchiveStage: React.FC<ArchiveStageProps> = (props) => {
     }, 130);
   };
 
+  const focusedIsCd = Boolean(
+    props.focusedId && props.entries.find((e) => e.id === props.focusedId)?.mediaType === 'cd'
+  );
+
   return (
     <div
       ref={containerRef}
-      className="relative h-full w-full touch-none select-none bg-[#000000]"
+      className={[
+        'relative z-10 h-full w-full touch-none select-none',
+        focusedIsCd ? 'bg-transparent' : 'bg-[#000000]',
+      ].join(' ')}
       onWheel={handleWheel}
       onPointerMove={handlePointerMove}
       onPointerDown={(e) => {
@@ -932,7 +1062,7 @@ export const ArchiveStage: React.FC<ArchiveStageProps> = (props) => {
         camera={{ position: DEFAULT_BROWSE_CAM, fov: 36, near: 0.08, far: 45 }}
         gl={{
           antialias: true,
-          alpha: false,
+          alpha: true,
           powerPreference: 'high-performance',
           toneMapping: THREE.ACESFilmicToneMapping,
           toneMappingExposure: 1.06,

@@ -1,13 +1,16 @@
 import JSZip from 'jszip';
 import type {
   ArchiveDatabase,
+  ArchiveMediaType,
   ArchiveSettings,
   CaseStyle,
+  CdTrayTone,
   VhsAlbumItem,
   VhsEntry,
   VhsExtraLink,
   VhsPalette,
   VhsTextures,
+  VhsTrack,
 } from '../types/vhs';
 import { DEFAULT_SETTINGS } from '../data/sampleLibrary';
 import { sortEntriesByYear } from './sortEntries';
@@ -18,24 +21,32 @@ export interface ZipManifestAssetMap {
   spine?: string;
   cassetteLabel?: string;
   cassetteSpine?: string;
+  /** CD alias for disc face artwork (maps cleanly onto cassetteLabel slot) */
+  discLabel?: string;
+  /** CD alias for inner booklet accent (maps cleanly onto cassetteSpine slot) */
+  bookletInside?: string;
   logoDecal?: string;
   album?: Array<string | { file: string; caption?: string }>;
 }
 
 export interface ZipManifestEntry {
   id?: string;
+  mediaType?: ArchiveMediaType;
   title: string;
   subtitle?: string;
   year?: string;
   category?: string;
   tags?: string[];
   director?: string;
+  artist?: string;
   runtime?: string;
   format?: string;
   studio?: string;
+  label?: string;
   catalogNumber?: string;
   rating?: string;
   caseStyle?: CaseStyle;
+  cdTrayTone?: CdTrayTone;
   calloutNote?: string;
   description?: string;
   appDescription?: string;
@@ -43,12 +54,15 @@ export interface ZipManifestEntry {
   palette?: Partial<VhsPalette>;
   links?: {
     trailerUrl?: string;
+    /** CD alias for music video URL in Focus Mode */
+    musicVideoUrl?: string;
     localPath?: string;
     localPathType?: 'file' | 'folder';
     extraLinks?: VhsExtraLink[];
   };
   /** Also accept flat link fields for convenience when AI generates JSON */
   trailerUrl?: string;
+  musicVideoUrl?: string;
   localPath?: string;
   localPathType?: 'file' | 'folder';
   extraLinks?: VhsExtraLink[];
@@ -64,13 +78,22 @@ export interface ZipManifestEntry {
       thumbnail?: string;
     }>;
   }>;
+  /** Optional CD album tracks array */
+  tracks?: Array<{
+    trackNumber: number;
+    title: string;
+    duration?: string;
+    localPath?: string;
+    thumbnail?: string;
+    musicVideoUrl?: string;
+  }>;
   /** Optional relative folder prefix (rarely needed; auto-resolved relative to manifest.json) */
   playAnimation?: boolean;
 }
 
 export interface VhsZipManifest {
   schemaVersion: number;
-  type?: 'vhs-pack' | 'vhs-archive';
+  type?: 'vhs-pack' | 'cd-pack' | 'vhs-archive';
   settings?: Partial<ArchiveSettings> & { brandLogoFile?: string };
   entries: ZipManifestEntry[];
 }
@@ -80,6 +103,7 @@ export const AI_SCHEMA_TEMPLATE: VhsZipManifest = {
   type: 'vhs-pack',
   entries: [
     {
+      mediaType: 'vhs',
       title: 'Akira',
       subtitle: 'アキラ / NEO-TOKYO 2019',
       year: '1988',
@@ -144,6 +168,74 @@ export const AI_SCHEMA_TEMPLATE: VhsZipManifest = {
   ],
 };
 
+export const CD_AI_SCHEMA_TEMPLATE: VhsZipManifest = {
+  schemaVersion: 1,
+  type: 'cd-pack',
+  entries: [
+    {
+      mediaType: 'cd',
+      title: 'Kid B',
+      subtitle: 'DIALSILT / ARC-001',
+      year: '2000',
+      category: 'Electronic',
+      tags: ['ELECTRONIC', 'EXPERIMENTAL', 'DDD'],
+      artist: 'Dialsilt',
+      runtime: '49:56',
+      format: 'CDDA / DIGITAL MASTER / 10 TRACKS',
+      label: 'DISC ARCHIVE',
+      catalogNumber: 'ARC-2000-001',
+      rating: 'LP',
+      cdTrayTone: 'dark',
+      calloutNote: 'monolith glacial electronics & tape',
+      description:
+        'Back tray inlay notes shown on the rear insert card of the 3D jewel case.',
+      appDescription:
+        'Liner notes and studio background shown inside the Focus Mode Liner Notes drawer.',
+      imdbScore: '9.6',
+      palette: {
+        primary: '#233b3e',
+        secondary: '#0d1517',
+        accent: '#d98a4e',
+        text: '#f2f1ed',
+        paper: '#dcdbd4',
+      },
+      links: {
+        musicVideoUrl: 'https://www.youtube.com/watch?v=...',
+        localPath: 'B:\\Music\\Dialsilt\\Kid B',
+        localPathType: 'folder',
+        extraLinks: [
+          { label: 'Discogs', url: 'https://www.discogs.com/' },
+          { label: 'Bandcamp', url: 'https://bandcamp.com/' },
+        ],
+      },
+      assets: {
+        frontCover: 'assets/front.png',
+        backCover: 'assets/back.png',
+        spine: 'assets/spine.png',
+        discLabel: 'assets/disc.png',
+        logoDecal: 'assets/logo.png',
+        album: [
+          { file: 'album/plate-01.jpg', caption: 'Studio sessions, late 1999' },
+        ],
+      },
+      tracks: [
+        {
+          trackNumber: 1,
+          title: 'Everything Settled',
+          duration: '4:11',
+          localPath: 'B:\\Music\\Dialsilt\\Kid B\\01 - Everything Settled.flac',
+        },
+        {
+          trackNumber: 2,
+          title: 'Kid B',
+          duration: '4:44',
+          localPath: 'B:\\Music\\Dialsilt\\Kid B\\02 - Kid B.flac',
+        },
+      ],
+    },
+  ],
+};
+
 export const AI_PROMPT_SNIPPET = `Create a VHS Archive import .zip pack containing a root "manifest.json" matching this exact schema (all image paths optional; missing covers get automatic weathered procedural artwork):
 
 ${JSON.stringify(AI_SCHEMA_TEMPLATE, null, 2)}
@@ -166,6 +258,23 @@ Rules:
   1) Provide the optional "seasons" array (each with "seasonNumber" and "episodes": [{ "episodeNumber", "title", "runtime", "localPath", "thumbnail" }]), OR
   2) Omit "seasons" and set "links.localPathType": "folder" pointing to the series root folder (e.g. "B:\\Mr. Robot") — the app will recursively scan Season folders & S##E## / 1x01 files automatically.
 - You can include multiple objects inside "entries" to batch-import an entire collection in one zip.`;
+
+export const CD_AI_PROMPT_SNIPPET = `Create a DISC / CD Archive import .zip pack containing a root "manifest.json" matching this exact schema (all image paths optional; missing booklet/disc art gets automatic procedural CD artwork):
+
+${JSON.stringify(CD_AI_SCHEMA_TEMPLATE, null, 2)}
+
+Asset dimensions (recommended):
+- assets/front.png: 1024×1024 (square front jewel case booklet)
+- assets/back.png: 1180×1024 (rear tray inlay card + tracklist)
+- assets/spine.png: 96×1024 (jewel case vertical spine insert)
+- assets/disc.png: 1024×1024 (circular printed CD face artwork with transparent center hub cutout)
+- assets/logo.png: transparent PNG or SVG album logo decal
+- album/*.jpg or *.png: widescreen 16:9 liner plates / press photos
+
+Rules:
+- Set "type": "cd-pack" at root (or "mediaType": "cd" on each entry).
+- "links.musicVideoUrl" (or "links.trailerUrl") supports YouTube, TikTok, Vimeo, direct MP4 URLs, or local video paths — automatically cached via yt-dlp and played full-bleed in the background of CD Focus Mode with the 3D CD spinning in the corner.
+- Provide "tracks": [{ "trackNumber", "title", "duration", "localPath", "musicVideoUrl" }] OR point "links.localPath" + "links.localPathType": "folder" to an album directory (.flac, .mp3, .wav, .m4a, .mp4, etc.) to scan tracks automatically.`;
 
 function mimeFromName(filename: string): string {
   const lower = filename.toLowerCase();
@@ -253,7 +362,8 @@ export interface ImportZipResult {
  */
 export async function importZipPack(
   file: File,
-  currentDb: ArchiveDatabase
+  currentDb: ArchiveDatabase,
+  defaultMediaType: ArchiveMediaType = 'vhs'
 ): Promise<ImportZipResult> {
   try {
     const zip = await JSZip.loadAsync(file);
@@ -297,32 +407,58 @@ export async function importZipPack(
 
     const nextEntries = [...currentDb.entries];
     const nextCategories = [...currentDb.settings.categories];
+    const nextCdCategories = [
+      ...(currentDb.settings.cdCategories || DEFAULT_SETTINGS.cdCategories || ['1990s', '2000s', 'Electronic', 'Alternative']),
+    ];
     let addedCount = 0;
     let updatedCount = 0;
     const now = new Date().toISOString();
+    const packMediaType: ArchiveMediaType =
+      parsed.type === 'cd-pack' ? 'cd' : defaultMediaType;
 
     for (const raw of parsed.entries) {
       if (!raw || typeof raw.title !== 'string' || !raw.title.trim()) continue;
 
+      const mediaType: ArchiveMediaType =
+        raw.mediaType === 'cd' || raw.mediaType === 'vhs' ? raw.mediaType : packMediaType;
+
+      const idPrefix = mediaType === 'cd' ? 'cd' : 'vhs';
       const slugId =
         raw.id?.trim() ||
-        `vhs-${raw.title
+        `${idPrefix}-${raw.title
           .toLowerCase()
           .replace(/[^a-z0-9]+/g, '-')
           .replace(/(^-|-$)/g, '')}-${raw.year || Date.now()}`;
 
       const caseStyle: CaseStyle =
-        raw.caseStyle === 'clamshell' || raw.caseStyle === 'rigid_box'
-          ? raw.caseStyle
-          : 'slipcase';
+        mediaType === 'cd'
+          ? 'clamshell'
+          : raw.caseStyle === 'clamshell' || raw.caseStyle === 'rigid_box'
+            ? raw.caseStyle
+            : 'slipcase';
+
+      const cdTrayTone: CdTrayTone | undefined =
+        mediaType === 'cd'
+          ? raw.cdTrayTone === 'clear' || raw.cdTrayTone === 'white'
+            ? raw.cdTrayTone
+            : 'dark'
+          : undefined;
 
       const textures: VhsTextures = {};
       if (raw.assets) {
         const front = await resolveAndSaveZipImage(zip, raw.assets.frontCover, basePrefix);
         const back = await resolveAndSaveZipImage(zip, raw.assets.backCover, basePrefix);
         const spine = await resolveAndSaveZipImage(zip, raw.assets.spine, basePrefix);
-        const cLabel = await resolveAndSaveZipImage(zip, raw.assets.cassetteLabel, basePrefix);
-        const cSpine = await resolveAndSaveZipImage(zip, raw.assets.cassetteSpine, basePrefix);
+        const cLabel = await resolveAndSaveZipImage(
+          zip,
+          raw.assets.cassetteLabel || raw.assets.discLabel,
+          basePrefix
+        );
+        const cSpine = await resolveAndSaveZipImage(
+          zip,
+          raw.assets.cassetteSpine || raw.assets.bookletInside,
+          basePrefix
+        );
         if (front) textures.frontCover = front;
         if (back) textures.backCover = back;
         if (spine) textures.spine = spine;
@@ -342,15 +478,16 @@ export async function importZipPack(
         }
       }
 
-      const category = raw.category?.trim() || nextCategories[0] || 'Archive';
-      if (!nextCategories.includes(category)) {
-        nextCategories.push(category);
+      const targetCategoryList = mediaType === 'cd' ? nextCdCategories : nextCategories;
+      const category = raw.category?.trim() || targetCategoryList[0] || 'Archive';
+      if (!targetCategoryList.includes(category)) {
+        targetCategoryList.push(category);
       }
 
       const palette: VhsPalette = {
-        primary: raw.palette?.primary || '#5d5938',
+        primary: raw.palette?.primary || (mediaType === 'cd' ? '#233b3e' : '#5d5938'),
         secondary: raw.palette?.secondary || '#141312',
-        accent: raw.palette?.accent || '#d96c2b',
+        accent: raw.palette?.accent || (mediaType === 'cd' ? '#d98a4e' : '#d96c2b'),
         text: raw.palette?.text || '#f5f0e6',
         paper: raw.palette?.paper || '#ded5c5',
       };
@@ -392,33 +529,73 @@ export async function importZipPack(
         parsedSeasons.sort((a, b) => a.seasonNumber - b.seasonNumber);
       }
 
+      const parsedTracks: VhsTrack[] = [];
+      if (Array.isArray(raw.tracks)) {
+        for (const tr of raw.tracks) {
+          if (!tr || typeof tr.trackNumber !== 'number' || !tr.title) continue;
+          let thumbUrl = tr.thumbnail;
+          if (thumbUrl && !/^(https?:|data:|vhs-asset:|vhs-media:|file:)/i.test(thumbUrl)) {
+            const savedThumb = await resolveAndSaveZipImage(zip, thumbUrl, basePrefix);
+            if (savedThumb) thumbUrl = savedThumb;
+          }
+          parsedTracks.push({
+            trackNumber: tr.trackNumber,
+            title: String(tr.title),
+            duration: tr.duration ? String(tr.duration) : undefined,
+            localPath: tr.localPath ? String(tr.localPath) : '',
+            thumbnail: thumbUrl,
+            musicVideoUrl: tr.musicVideoUrl ? String(tr.musicVideoUrl) : undefined,
+          });
+        }
+        parsedTracks.sort((a, b) => a.trackNumber - b.trackNumber);
+      }
+
+      const resolvedTrailerUrl =
+        raw.links?.musicVideoUrl ??
+        raw.links?.trailerUrl ??
+        raw.musicVideoUrl ??
+        raw.trailerUrl ??
+        '';
+
       const entry: VhsEntry = {
         id: slugId,
+        mediaType,
         title: raw.title.trim(),
         subtitle: raw.subtitle?.trim() || `${raw.year || ''} ARCHIVE`.trim(),
         year: String(raw.year || new Date().getFullYear()),
         category,
         tags: Array.isArray(raw.tags) ? raw.tags.map((t) => String(t).toUpperCase()) : [],
-        director: raw.director,
+        director: raw.director || raw.artist,
+        artist: raw.artist || raw.director,
         runtime: raw.runtime,
-        format: raw.format || 'SP / NTSC / HI-FI',
-        studio: raw.studio || 'ARCHIVE VIDEO',
-        catalogNumber: raw.catalogNumber || `VHA-${Math.floor(100 + Math.random() * 899)}`,
-        rating: raw.rating || 'NR',
+        format:
+          raw.format ||
+          (mediaType === 'cd' ? 'CDDA / STEREO / 44.1KHZ' : 'SP / NTSC / HI-FI'),
+        studio: raw.studio || raw.label || (mediaType === 'cd' ? 'DISC ARCHIVE' : 'ARCHIVE VIDEO'),
+        label: raw.label || raw.studio || (mediaType === 'cd' ? 'DISC ARCHIVE' : undefined),
+        catalogNumber:
+          raw.catalogNumber ||
+          `${mediaType === 'cd' ? 'ARC' : 'VHA'}-${Math.floor(100 + Math.random() * 899)}`,
+        rating: raw.rating || (mediaType === 'cd' ? 'LP' : 'NR'),
         description: raw.description || '',
         appDescription: raw.appDescription || raw.description || '',
         imdbScore: raw.imdbScore,
         calloutNote: raw.calloutNote,
-        trailerUrl: raw.links?.trailerUrl ?? raw.trailerUrl ?? '',
+        trailerUrl: resolvedTrailerUrl,
         logoDecalUrl,
         albumImages: albumImages.length > 0 ? albumImages : undefined,
         extraLinks: raw.links?.extraLinks ?? raw.extraLinks ?? [],
         seasons: parsedSeasons.length > 0 ? parsedSeasons : undefined,
+        tracks: parsedTracks.length > 0 ? parsedTracks : undefined,
         caseStyle,
+        cdTrayTone,
         palette,
         textures,
         localPath: raw.links?.localPath ?? raw.localPath ?? '',
-        localPathType: raw.links?.localPathType ?? raw.localPathType ?? 'file',
+        localPathType:
+          raw.links?.localPathType ??
+          raw.localPathType ??
+          (mediaType === 'cd' && parsedTracks.length > 0 ? 'folder' : 'file'),
         playAnimation: raw.playAnimation ?? true,
         createdAt: now,
         updatedAt: now,
@@ -439,6 +616,7 @@ export async function importZipPack(
       ...currentDb.settings,
       ...(parsed.settings || {}),
       categories: nextCategories,
+      cdCategories: nextCdCategories,
     };
 
     if (parsed.settings?.brandLogoFile) {
@@ -455,7 +633,7 @@ export async function importZipPack(
       addedCount,
       updatedCount,
       database: {
-        version: currentDb.version || 2,
+        version: currentDb.version || 3,
         settings: nextSettings,
         entries: sortEntriesByYear(nextEntries),
       },
@@ -471,20 +649,26 @@ export async function importZipPack(
 }
 
 /**
- * Downloads a starter template `.zip` containing `manifest.json`, `AI_README.txt`,
+ * Downloads a starter template `.zip` containing `manifest.json`, `AI_FORMAT_PROMPT.txt`,
  * and empty `assets/` + `album/` folders so AI or users can drop designs right in.
  */
-export async function downloadTemplateZipPack(): Promise<void> {
+export async function downloadTemplateZipPack(
+  section: ArchiveMediaType = 'vhs'
+): Promise<void> {
   const zip = new JSZip();
-  zip.file('manifest.json', JSON.stringify(AI_SCHEMA_TEMPLATE, null, 2));
-  zip.file('AI_FORMAT_PROMPT.txt', AI_PROMPT_SNIPPET);
+  const isCd = section === 'cd';
+  zip.file(
+    'manifest.json',
+    JSON.stringify(isCd ? CD_AI_SCHEMA_TEMPLATE : AI_SCHEMA_TEMPLATE, null, 2)
+  );
+  zip.file('AI_FORMAT_PROMPT.txt', isCd ? CD_AI_PROMPT_SNIPPET : AI_PROMPT_SNIPPET);
   zip.folder('assets');
   zip.folder('album');
   const blob = await zip.generateAsync({ type: 'blob' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'vhs-archive-pack-template.zip';
+  a.download = isCd ? 'disc-archive-pack-template.zip' : 'vhs-archive-pack-template.zip';
   a.click();
   URL.revokeObjectURL(url);
 }

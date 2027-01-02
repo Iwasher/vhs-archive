@@ -290,6 +290,32 @@ export async function syncSeriesEpisodes(payload: {
   };
 }
 
+export async function scanAlbumFolder(
+  folderPath: string
+): Promise<import('../types/vhs').VhsTrack[]> {
+  if (window.vhsApi?.scanAlbumFolder) {
+    return window.vhsApi.scanAlbumFolder(folderPath);
+  }
+  return [];
+}
+
+export async function syncAlbumTracks(payload: {
+  id: string;
+  tracks?: import('../types/vhs').VhsTrack[];
+  localPath?: string;
+  localPathType?: 'file' | 'folder';
+}): Promise<import('../types/vhs').SyncAlbumResult> {
+  if (window.vhsApi?.syncAlbumTracks) {
+    return window.vhsApi.syncAlbumTracks(payload);
+  }
+  return {
+    tracks: payload.tracks || [],
+    changed: false,
+    removedCount: 0,
+    addedCount: 0,
+  };
+}
+
 export function onTrailerProgress(
   cb: (state: import('../types/vhs').TrailerCacheState) => void
 ): () => void {

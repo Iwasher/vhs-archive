@@ -1,15 +1,19 @@
 import type { ArchiveDatabase, ArchiveSettings, VhsEntry } from '../types/vhs';
 import { sortEntriesByYear } from '../utils/sortEntries';
+import { SAMPLE_CD_ENTRIES } from './sampleCdLibrary';
 
 export const DEFAULT_SETTINGS: ArchiveSettings = {
   brandTitle: 'VHS™',
+  cdBrandTitle: 'DISC™',
   brandAccent: '影像',
   brandSubtitle: 'MAGNETIC ARCHIVE',
   brandLogoUrl: '',
   headerRightText: '1957–2000',
+  cdHeaderRightText: '1991–2005',
   footerLeftText: 'VHS ARCHIVE',
   footerRightText: 'HI-FI / NTSC',
   categories: ['1950s', '1960s', '1970s', '1980s', '1990s–00s'],
+  cdCategories: ['1990s', '2000s', 'Electronic', 'Alternative'],
   defaultCaseStyle: 'slipcase',
   shelfViewMode: 'shelf',
   enableParallax: false,
@@ -17,6 +21,7 @@ export const DEFAULT_SETTINGS: ArchiveSettings = {
   wearLevel: 0.72,
   trailerCacheDir: 'B:\\Trailers',
   scrollSpeed: 1.0,
+  seededCdSamples: true,
 };
 
 export const SAMPLE_ENTRIES: VhsEntry[] = [
@@ -232,17 +237,35 @@ export const SAMPLE_ENTRIES: VhsEntry[] = [
   },
 ];
 
+export function createInitialCdEntries(): VhsEntry[] {
+  return SAMPLE_CD_ENTRIES.map((e) => ({
+    ...e,
+    mediaType: 'cd',
+    tags: [...e.tags],
+    palette: { ...e.palette },
+    textures: { ...e.textures },
+    tracks: e.tracks ? e.tracks.map((t) => ({ ...t })) : undefined,
+  }));
+}
+
 export function createInitialDatabase(): ArchiveDatabase {
   return {
-    version: 2,
-    settings: { ...DEFAULT_SETTINGS, categories: [...DEFAULT_SETTINGS.categories] },
-    entries: sortEntriesByYear(
-      SAMPLE_ENTRIES.map((e) => ({
+    version: 3,
+    settings: {
+      ...DEFAULT_SETTINGS,
+      categories: [...DEFAULT_SETTINGS.categories],
+      cdCategories: [...(DEFAULT_SETTINGS.cdCategories || [])],
+      seededCdSamples: true,
+    },
+    entries: sortEntriesByYear([
+      ...SAMPLE_ENTRIES.map((e) => ({
         ...e,
+        mediaType: 'vhs' as const,
         tags: [...e.tags],
         palette: { ...e.palette },
         textures: { ...e.textures },
-      }))
-    ),
+      })),
+      ...createInitialCdEntries(),
+    ]),
   };
 }

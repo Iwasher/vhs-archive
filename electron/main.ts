@@ -8,7 +8,12 @@ import {
   registerMediaProtocol,
   TrailerCacheService,
 } from './trailerCache';
-import { scanSeriesFolder, syncSeriesEpisodes } from './seriesScanner';
+import {
+  scanAlbumFolder,
+  scanSeriesFolder,
+  syncAlbumTracks,
+  syncSeriesEpisodes,
+} from './seriesScanner';
 import type { ArchiveDatabase } from './types';
 
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
@@ -278,6 +283,25 @@ function registerIpcHandlers(): void {
       }
     ) => {
       return syncSeriesEpisodes(payload);
+    }
+  );
+
+  ipcMain.handle('album:scanFolder', (_event, folderPath: string) => {
+    return scanAlbumFolder(folderPath);
+  });
+
+  ipcMain.handle(
+    'album:syncTracks',
+    (
+      _event,
+      payload: {
+        id: string;
+        tracks?: import('./types').VhsTrack[];
+        localPath?: string;
+        localPathType?: 'file' | 'folder';
+      }
+    ) => {
+      return syncAlbumTracks(payload);
     }
   );
 }

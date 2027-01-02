@@ -125,9 +125,20 @@ export const BrowseBottomHud: React.FC<BrowseBottomHudProps> = ({
             >
               <div className="flex flex-wrap items-center gap-3 font-mono text-[10px] tracking-[0.12em] text-white/55">
                 <span className="text-white/85">{indexLabel}</span>
-                <span>{activeEntry.studio || 'ARCHIVE'}</span>
-                <span>{activeEntry.catalogNumber || `VHA-${activeEntry.year}`}</span>
-                {activeEntry.runtime && <span>{activeEntry.runtime}</span>}
+                <span>
+                  {activeEntry.mediaType === 'cd'
+                    ? activeEntry.artist || activeEntry.label || activeEntry.studio || 'DISC™'
+                    : activeEntry.studio || 'ARCHIVE'}
+                </span>
+                <span>{activeEntry.catalogNumber || `ARC-${activeEntry.year}`}</span>
+                {activeEntry.mediaType === 'cd' && activeEntry.tracks && activeEntry.tracks.length > 0 && (
+                  <span>
+                    {activeEntry.tracks.length} tracks
+                    {activeEntry.runtime ? `, ${activeEntry.runtime}` : ''}
+                  </span>
+                )}
+                {(activeEntry.mediaType !== 'cd' || !activeEntry.tracks?.length) &&
+                  activeEntry.runtime && <span>{activeEntry.runtime}</span>}
               </div>
               {showLogoDecal ? (
                 <img
@@ -144,7 +155,7 @@ export const BrowseBottomHud: React.FC<BrowseBottomHudProps> = ({
               )}
             </button>
           ) : (
-            <p className="text-sm text-white/55">No tapes in this category.</p>
+            <p className="text-sm text-white/55">No items in this category.</p>
           )}
         </div>
 

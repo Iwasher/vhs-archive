@@ -330,7 +330,65 @@ function drawArtworkMotif(
   const cx = x + w * 0.5;
   const cy = y + h * 0.5;
 
-  if (variant === 0 || entry.id.includes('throne')) {
+  if (entry.id.includes('kid-b')) {
+    // Brutalist white tilted monoliths over deep nocturnal teal-slate sky + warm rust flecks (Kid B homage)
+    const sky = ctx.createLinearGradient(x, y, x, y + h);
+    sky.addColorStop(0, '#0f1e22');
+    sky.addColorStop(0.58, '#1b3539');
+    sky.addColorStop(1, '#090e10');
+    ctx.fillStyle = sky;
+    ctx.fillRect(x, y, w, h);
+
+    // Subtle dusty rust/amber aged flecks near upper-right edge
+    for (let i = 0; i < 64; i++) {
+      const fx = x + w * (0.58 + rand() * 0.4);
+      const fy = y + h * (0.04 + rand() * 0.36);
+      ctx.fillStyle = `rgba(217, 138, 78, ${0.08 + rand() * 0.34})`;
+      ctx.fillRect(fx, fy, 2 + rand() * 9, 1 + rand() * 4);
+    }
+
+    // Tilted Brutalist concrete slabs
+    const slabs = [
+      { bx: 0.14, bw: 0.16, top: 0.42, tilt: -0.05 },
+      { bx: 0.32, bw: 0.15, top: 0.34, tilt: -0.04 },
+      { bx: 0.50, bw: 0.14, top: 0.25, tilt: -0.03 },
+      { bx: 0.67, bw: 0.16, top: 0.31, tilt: -0.02 },
+    ];
+    for (const s of slabs) {
+      const sx = x + w * s.bx;
+      const sw = w * s.bw;
+      const st = y + h * s.top;
+      const sb = y + h * 0.92;
+      const sg = ctx.createLinearGradient(sx, st, sx + sw, sb);
+      sg.addColorStop(0, '#eef0ee');
+      sg.addColorStop(0.55, '#c9cbd4');
+      sg.addColorStop(1, '#848896');
+      ctx.fillStyle = sg;
+      ctx.beginPath();
+      ctx.moveTo(sx + sw * 0.12, st + h * 0.04);
+      ctx.lineTo(sx + sw * 0.88, st);
+      ctx.lineTo(sx + sw + w * s.tilt, sb);
+      ctx.lineTo(sx + w * s.tilt, sb);
+      ctx.closePath();
+      ctx.fill();
+
+      // Side bevel shadow plane
+      ctx.fillStyle = 'rgba(22, 28, 36, 0.36)';
+      ctx.beginPath();
+      ctx.moveTo(sx + sw * 0.72, st + 3);
+      ctx.lineTo(sx + sw * 0.92, st);
+      ctx.lineTo(sx + sw + w * s.tilt, sb);
+      ctx.lineTo(sx + sw * 0.72 + w * s.tilt, sb);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Subtle ground horizon reflections
+    ctx.fillStyle = 'rgba(10, 14, 16, 0.88)';
+    ctx.fillRect(x, y + h * 0.88, w, h * 0.12);
+    ctx.fillStyle = 'rgba(240, 244, 246, 0.18)';
+    ctx.fillRect(x + w * 0.1, y + h * 0.89, w * 0.78, 2);
+  } else if (variant === 0 || entry.id.includes('throne')) {
     const fog = ctx.createRadialGradient(cx, cy * 0.9, w * 0.06, cx, cy, w * 0.8);
     fog.addColorStop(0, 'rgba(240,224,180,0.42)');
     fog.addColorStop(0.45, 'rgba(130,118,62,0.28)');
@@ -538,7 +596,77 @@ function drawArtworkMotif(
   ctx.restore();
 }
 
+function generateCdFrontBookletCanvas(entry: VhsEntry, wear = 0.72, scale = 1): HTMLCanvasElement {
+  const w = 1024;
+  const h = 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(w * scale));
+  canvas.height = Math.max(1, Math.round(h * scale));
+  const ctx = canvas.getContext('2d')!;
+  if (scale !== 1) ctx.scale(canvas.width / w, canvas.height / h);
+
+  const seed = hashString(entry.id + '-cd-front');
+  const { primary, secondary, accent, text } = entry.palette;
+  const artistName = (entry.artist || entry.director || 'ARTIST').toUpperCase();
+  const labelName = (entry.label || entry.studio || 'DISC ARCHIVE').toUpperCase();
+
+  ctx.fillStyle = secondary;
+  ctx.fillRect(0, 0, w, h);
+
+  drawArtworkMotif(ctx, entry, 0, 0, w, h, seed);
+
+  // Subtle vignette & Swiss editorial overlay
+  const shade = ctx.createLinearGradient(0, 0, 0, h);
+  shade.addColorStop(0, 'rgba(0,0,0,0.52)');
+  shade.addColorStop(0.32, 'rgba(0,0,0,0.08)');
+  shade.addColorStop(0.7, 'rgba(0,0,0,0.12)');
+  shade.addColorStop(1, 'rgba(0,0,0,0.68)');
+  ctx.fillStyle = shade;
+  ctx.fillRect(0, 0, w, h);
+
+  // Top label / catalog bar
+  ctx.fillStyle = text;
+  ctx.globalAlpha = 0.86;
+  ctx.font = '600 22px "JetBrains Mono", monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText(labelName, 54, 68);
+  ctx.textAlign = 'right';
+  ctx.fillText(entry.catalogNumber || `ARC-${entry.year}`, w - 54, 68);
+  ctx.globalAlpha = 1;
+
+  // Bold title & artist
+  ctx.textAlign = 'left';
+  ctx.fillStyle = accent;
+  ctx.font = '600 26px "JetBrains Mono", monospace';
+  ctx.fillText(`${artistName}  ·  ${entry.year}`, 54, h - 148);
+
+  const upperTitle = entry.title.toUpperCase();
+  const tSize = upperTitle.length > 16 ? 76 : upperTitle.length > 11 ? 92 : 108;
+  ctx.fillStyle = text;
+  ctx.font = `800 ${tSize}px Inter, Arial, sans-serif`;
+  ctx.fillText(upperTitle, 52, h - 54);
+
+  // Subtle CD booklet jewel-case ring indent wear
+  if (wear > 0.05) {
+    ctx.save();
+    ctx.strokeStyle = `rgba(255, 255, 255, ${0.06 * wear})`;
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, w * 0.43, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = primary;
+    ctx.globalAlpha = 0.05 * wear;
+    ctx.fillRect(0, 0, 12, h);
+    ctx.restore();
+  }
+
+  return canvas;
+}
+
 export function generateFrontCoverCanvas(entry: VhsEntry, wear = 0.72, scale = 1): HTMLCanvasElement {
+  if (entry.mediaType === 'cd') {
+    return generateCdFrontBookletCanvas(entry, wear, scale);
+  }
   const w = 1040;
   const h = 1880;
   const canvas = document.createElement('canvas');
@@ -660,7 +788,124 @@ export function generateFrontCoverCanvas(entry: VhsEntry, wear = 0.72, scale = 1
   return canvas;
 }
 
+function generateCdBackInlayCanvas(entry: VhsEntry, wear = 0.72, scale = 1): HTMLCanvasElement {
+  const w = 1180;
+  const h = 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(w * scale));
+  canvas.height = Math.max(1, Math.round(h * scale));
+  const ctx = canvas.getContext('2d')!;
+  if (scale !== 1) ctx.scale(canvas.width / w, canvas.height / h);
+
+  const seed = hashString(entry.id + '-cd-back');
+  const { primary, secondary, accent, text } = entry.palette;
+  const artistName = (entry.artist || entry.director || 'ARTIST').toUpperCase();
+  const labelName = (entry.label || entry.studio || 'DISC ARCHIVE').toUpperCase();
+
+  ctx.fillStyle = secondary;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle folded spine edge shading left/right
+  ctx.fillStyle = primary;
+  ctx.fillRect(0, 0, 56, h);
+  ctx.fillRect(w - 56, 0, 56, h);
+  ctx.fillStyle = 'rgba(0,0,0,0.32)';
+  ctx.fillRect(54, 0, 4, h);
+  ctx.fillRect(w - 58, 0, 4, h);
+
+  // Vertical micro print on spine ears
+  ctx.save();
+  ctx.translate(28, h / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillStyle = text;
+  ctx.font = '700 18px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(`${entry.title.toUpperCase()}  |  ${artistName}`, 0, 6);
+  ctx.restore();
+
+  ctx.save();
+  ctx.translate(w - 28, h / 2);
+  ctx.rotate(Math.PI / 2);
+  ctx.fillStyle = text;
+  ctx.font = '700 18px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(`${entry.catalogNumber || entry.year}  |  ${labelName}`, 0, 6);
+  ctx.restore();
+
+  // Header
+  ctx.fillStyle = accent;
+  ctx.font = '600 20px "JetBrains Mono", monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText(`${artistName}  ·  ${entry.year}`, 110, 96);
+
+  ctx.fillStyle = text;
+  ctx.font = '800 52px Inter, Arial, sans-serif';
+  ctx.fillText(entry.title.toUpperCase(), 110, 158);
+
+  ctx.fillStyle = 'rgba(255,255,255,0.16)';
+  ctx.fillRect(110, 186, w - 220, 2);
+
+  // Tracklist rows
+  const tracks = entry.tracks && entry.tracks.length > 0
+    ? entry.tracks
+    : [{ trackNumber: 1, title: entry.title, duration: entry.runtime || '45:00', localPath: '' }];
+  const maxShow = Math.min(tracks.length, 14);
+  const twoCol = maxShow > 8;
+  ctx.textAlign = 'left';
+  for (let i = 0; i < maxShow; i++) {
+    const tr = tracks[i];
+    const col = twoCol && i >= Math.ceil(maxShow / 2) ? 1 : 0;
+    const row = twoCol ? i % Math.ceil(maxShow / 2) : i;
+    const tx = 110 + col * 485;
+    const ty = 252 + row * 58;
+    ctx.fillStyle = accent;
+    ctx.font = '600 20px "JetBrains Mono", monospace';
+    ctx.fillText(String(tr.trackNumber).padStart(2, '0'), tx, ty);
+
+    ctx.fillStyle = text;
+    ctx.font = '500 23px Inter, Arial, sans-serif';
+    ctx.fillText(tr.title.slice(0, twoCol ? 24 : 38), tx + 44, ty);
+
+    if (tr.duration) {
+      ctx.fillStyle = 'rgba(245,240,230,0.52)';
+      ctx.font = '500 18px "JetBrains Mono", monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(tr.duration, tx + (twoCol ? 445 : 940), ty);
+      ctx.textAlign = 'left';
+    }
+  }
+
+  // Bottom credits + barcode
+  ctx.fillStyle = 'rgba(255,255,255,0.14)';
+  ctx.fillRect(110, h - 220, w - 220, 2);
+
+  ctx.fillStyle = 'rgba(245,240,230,0.72)';
+  ctx.font = '400 20px Inter, Arial, sans-serif';
+  const descLines = wrapText(ctx, entry.description || 'Compact Disc Digital Audio edition.', 620, 3);
+  descLines.forEach((ln, idx) => ctx.fillText(ln, 110, h - 170 + idx * 30));
+
+  ctx.fillStyle = '#f2eee6';
+  ctx.fillRect(w - 310, h - 190, 200, 108);
+  const rand = makeRng(seed + 41);
+  let bx = w - 294;
+  ctx.fillStyle = '#111111';
+  while (bx < w - 126) {
+    const bw = Math.max(2, Math.floor(rand() * 5));
+    if (rand() > 0.3) ctx.fillRect(bx, h - 176, bw, 68);
+    bx += bw + Math.max(2, Math.floor(rand() * 4));
+  }
+  ctx.font = '600 14px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(entry.catalogNumber || 'ARC-001', w - 210, h - 92);
+
+  void wear;
+  return canvas;
+}
+
 export function generateBackCoverCanvas(entry: VhsEntry, wear = 0.72, scale = 1): HTMLCanvasElement {
+  if (entry.mediaType === 'cd') {
+    return generateCdBackInlayCanvas(entry, wear, scale);
+  }
   const w = 1040;
   const h = 1880;
   const canvas = document.createElement('canvas');
@@ -786,7 +1031,64 @@ export function generateBackCoverCanvas(entry: VhsEntry, wear = 0.72, scale = 1)
   return canvas;
 }
 
+function generateCdSpineInsertCanvas(entry: VhsEntry, scale = 1): HTMLCanvasElement {
+  const w = 96;
+  const h = 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(w * scale));
+  canvas.height = Math.max(1, Math.round(h * scale));
+  const ctx = canvas.getContext('2d')!;
+  if (scale !== 1) ctx.scale(canvas.width / w, canvas.height / h);
+
+  const seed = hashString(entry.id + '-cd-spine');
+  const { primary, accent, text } = entry.palette;
+  const artistName = (entry.artist || entry.director || 'ARTIST').toUpperCase();
+
+  ctx.fillStyle = primary;
+  ctx.fillRect(0, 0, w, h);
+  drawArtworkMotif(ctx, entry, 0, 0, w, h, seed);
+
+  ctx.fillStyle = 'rgba(0,0,0,0.36)';
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle metallic highlight stripe along spine crease
+  ctx.fillStyle = 'rgba(255,255,255,0.1)';
+  ctx.fillRect(4, 0, 8, h);
+
+  // Compact disc catalog badge near bottom
+  ctx.fillStyle = accent;
+  ctx.fillRect(16, h - 110, w - 32, 4);
+  ctx.save();
+  ctx.translate(w / 2, h - 55);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillStyle = text;
+  ctx.font = '600 16px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(entry.catalogNumber || entry.year, 0, 6);
+  ctx.restore();
+
+  // Prominent vertical TITLE | ARTIST spine typography like "KID B | DIALSILT"
+  ctx.save();
+  ctx.translate(w / 2, h * 0.43);
+  ctx.rotate(Math.PI / 2);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = text;
+  ctx.font = '800 34px Inter, Arial, sans-serif';
+  const titlePart = entry.title.toUpperCase();
+  ctx.fillText(titlePart, -90, 10);
+
+  ctx.fillStyle = accent;
+  ctx.font = '600 22px "JetBrains Mono", monospace';
+  ctx.fillText(`|   ${artistName.slice(0, 16)}`, 140, 8);
+  ctx.restore();
+
+  return canvas;
+}
+
 export function generateSpineCanvas(entry: VhsEntry, wear = 0.72, scale = 1): HTMLCanvasElement {
+  if (entry.mediaType === 'cd') {
+    return generateCdSpineInsertCanvas(entry, scale);
+  }
   const w = 260;
   const h = 1880;
   const canvas = document.createElement('canvas');
@@ -899,7 +1201,105 @@ export function generateTopFlapCanvas(entry: VhsEntry, wear = 0.72): HTMLCanvasE
   return canvas;
 }
 
+/**
+ * Generates circular printed CD face artwork with crisp silver outer ring,
+ * curved perimeter copyright micro-type, bold upper title + artist, and transparent center clamping zone.
+ */
+function generateCdDiscLabelCanvas(entry: VhsEntry): HTMLCanvasElement {
+  const size = 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const cx = size / 2;
+  const cy = size / 2;
+  const outerR = size * 0.488;
+  const artR = size * 0.464;
+  const holeR = size * 0.168;
+  const seed = hashString(entry.id + '-cd-face');
+  const { accent, text } = entry.palette;
+  const artistName = (entry.artist || entry.director || 'ARTIST').toUpperCase();
+  const labelName = (entry.label || entry.studio || 'DISC ARCHIVE').toUpperCase();
+
+  ctx.clearRect(0, 0, size, size);
+
+  // Outer brushed metallic polycarbonate disc edge
+  const rimGrad = ctx.createRadialGradient(cx, cy, artR - 6, cx, cy, outerR);
+  rimGrad.addColorStop(0, '#c8cfd6');
+  rimGrad.addColorStop(0.5, '#dde3e8');
+  rimGrad.addColorStop(1, '#79818a');
+  ctx.fillStyle = rimGrad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+  ctx.arc(cx, cy, holeR, 0, Math.PI * 2, true);
+  ctx.fill();
+
+  // Clip inner printed silkscreen ring
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, artR, 0, Math.PI * 2);
+  ctx.arc(cx, cy, holeR, 0, Math.PI * 2, true);
+  ctx.clip();
+
+  drawArtworkMotif(ctx, entry, 0, 0, size, size, seed);
+
+  // Subtle top darkening band so title & artist typography read clearly like Kid B disc
+  const topShade = ctx.createLinearGradient(0, 50, 0, size * 0.56);
+  topShade.addColorStop(0, 'rgba(6, 10, 12, 0.72)');
+  topShade.addColorStop(1, 'rgba(6, 10, 12, 0)');
+  ctx.fillStyle = topShade;
+  ctx.fillRect(0, 0, size, size * 0.6);
+
+  // Bold upper-center title + artist
+  const upperTitle = entry.title.toUpperCase();
+  const tSize = upperTitle.length > 15 ? 48 : upperTitle.length > 10 ? 60 : 72;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = text;
+  ctx.font = `800 ${tSize}px Inter, Arial, sans-serif`;
+  ctx.fillText(upperTitle, cx, 214);
+
+  ctx.fillStyle = accent;
+  ctx.font = '700 22px "JetBrains Mono", monospace';
+  ctx.fillText(artistName, cx, 252);
+
+  // Lower micro badge
+  ctx.fillStyle = 'rgba(245,245,245,0.78)';
+  ctx.font = '600 16px "JetBrains Mono", monospace';
+  ctx.fillText(`${entry.catalogNumber || entry.year}  ·  ${labelName}`, cx, size - 110);
+
+  // Subtle inner metallic stacking mirror ring around hub opening
+  ctx.strokeStyle = 'rgba(220, 228, 236, 0.75)';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.arc(cx, cy, holeR + 12, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Outer perimeter curved copyright & format micro-text along silver rim
+  const rimText = `COMPACT DISC DIGITAL AUDIO  ·  ${entry.year} ${labelName}  ·  ${entry.catalogNumber || 'ARC-001'}  ·  ALL RIGHTS OF THE PRODUCER RESERVED  ·  `;
+  ctx.save();
+  ctx.fillStyle = '#15181c';
+  ctx.font = '600 13px "JetBrains Mono", monospace';
+  const charCount = rimText.length;
+  const startAng = -Math.PI * 0.85;
+  const span = Math.PI * 1.7;
+  for (let i = 0; i < charCount; i++) {
+    const a = startAng + (i / charCount) * span;
+    ctx.save();
+    ctx.translate(cx + Math.cos(a) * (outerR - 14), cy + Math.sin(a) * (outerR - 14));
+    ctx.rotate(a + Math.PI / 2);
+    ctx.fillText(rimText[i], 0, 0);
+    ctx.restore();
+  }
+  ctx.restore();
+
+  ctx.restore();
+  return canvas;
+}
+
 export function generateCassetteLabelCanvas(entry: VhsEntry): HTMLCanvasElement {
+  if (entry.mediaType === 'cd') {
+    return generateCdDiscLabelCanvas(entry);
+  }
   const w = 1024;
   const h = 384;
   const canvas = document.createElement('canvas');
@@ -987,7 +1387,9 @@ export function generateCassetteSpineCanvas(entry: VhsEntry): HTMLCanvasElement 
   ctx.font = '600 26px "JetBrains Mono", monospace';
   ctx.fillText(`${entry.year}  •  ${entry.catalogNumber || 'VHS'}`, w - 38, 92);
 
-  applyRealisticSlipcaseWear(ctx, w, h, 'cassette', seed, 0.28);
+  if (entry.mediaType !== 'cd') {
+    applyRealisticSlipcaseWear(ctx, w, h, 'cassette', seed, 0.28);
+  }
   return canvas;
 }
 

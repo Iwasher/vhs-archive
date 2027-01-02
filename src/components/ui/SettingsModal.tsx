@@ -15,17 +15,27 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import type { AppInfo, ArchiveSettings, TrailerCacheState } from '../../types/vhs';
+import type {
+  AppInfo,
+  ArchiveMediaType,
+  ArchiveSettings,
+  TrailerCacheState,
+} from '../../types/vhs';
 import {
   getAppInfo,
   openUserDataFolder,
   pickImageAsset,
   pickLocalPath,
 } from '../../utils/storageBridge';
-import { AI_PROMPT_SNIPPET, downloadTemplateZipPack } from '../../utils/zipPack';
+import {
+  AI_PROMPT_SNIPPET,
+  CD_AI_PROMPT_SNIPPET,
+  downloadTemplateZipPack,
+} from '../../utils/zipPack';
 
 interface SettingsModalProps {
   open: boolean;
+  activeSection: ArchiveMediaType;
   settings: ArchiveSettings;
   trailerCacheState: TrailerCacheState | null;
   cachedCount: number;
@@ -35,11 +45,12 @@ interface SettingsModalProps {
   onSave: (settings: ArchiveSettings) => void;
   onExport: () => Promise<void>;
   onImport: () => Promise<void>;
-  onImportZip: (file: File) => Promise<void>;
+  onImportZip: (file: File, section: ArchiveMediaType) => Promise<void>;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
+  activeSection,
   settings,
   trailerCacheState,
   cachedCount,
@@ -53,18 +64,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const [draft, setDraft] = useState<ArchiveSettings>(settings);
   const [newCategory, setNewCategory] = useState('');
+  const [catSection, setCatSection] = useState<ArchiveMediaType>(activeSection);
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
-  const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [copiedPrompt, setCopiedPrompt] = useState<ArchiveMediaType | null>(null);
 
   useEffect(() => {
     if (open) {
-      setDraft({ ...settings, categories: [...settings.categories] });
+      setDraft({
+        ...settings,
+        categories: [...settings.categories],
+        cdCategories: [...(settings.cdCategories || ['1990s', '2000s', 'Electronic', 'Alternative'])],
+      });
+      setCatSection(activeSection);
       void getAppInfo().then(setAppInfo);
-      setCopiedPrompt(false);
+      setCopiedPrompt(null);
     }
-  }, [open, settings]);
+  }, [open, settings, activeSection]);
 
   if (!open) return null;
+
+  const isEditingCdCats = catSection === 'cd';
+  const activeCatList = isEditingCdCats
+    ? draft.cdCategories || []
+    : draft.categories;
+
+  const setActiveCatList = (nextList: string[]) => {
+    if (isEditingCdCats) {
+      setDraft((prev) => ({ ...prev, cdCategories: nextList }));
+    } else {
+      setDraft((prev) => ({ ...prev, categories: nextList }));
+    }
+  };
 
   const handleUploadZip = () => {
     const input = document.createElement('input');
@@ -72,16 +102,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     input.accept = '.zip,application/zip';
     input.onchange = () => {
       const f = input.files?.[0];
-      if (f) void onImportZip(f);
+      if (f) void onImportZip(f, activeSection);
     };
     input.click();
   };
 
-  const handleCopyPrompt = async () => {
+  const handleCopyPrompt = async (kind: ArchiveMediaType) => {
     try {
-      await navigator.clipboard.writeText(AI_PROMPT_SNIPPET);
-      setCopiedPrompt(true);
-      window.setTimeout(() => setCopiedPrompt(false), 2400);
+      await navigator.clipboard.writeText(
+        kind === 'cd' ? CD_AI_PROMPT_SNIPPET : AI_PROMPT_SNIPPET
+      );
+      setCopiedPrompt(kind);
+      window.setTimeout(() => setCopiedPrompt(null), 2400);
     } catch {
       // Fallback ignored
     }
@@ -96,30 +128,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const addCategory = () => {
     const clean = newCategory.trim();
-    if (!clean || draft.categories.includes(clean)) return;
-    setDraft((prev) => ({ ...prev, categories: [...prev.categories, clean] }));
+    if (!clean || activeCatList.includes(clean)) return;
+    setActiveCatList([...activeCatList, clean]);
     setNewCategory('');
   };
 
   const moveCategory = (idx: number, delta: number) => {
     const target = idx + delta;
-    if (target < 0 || target >= draft.categories.length) return;
-    const next = [...draft.categories];
+    if (target < 0 || target >= activeCatList.length) return;
+    const next = [...activeCatList];
     [next[idx], next[target]] = [next[target], next[idx]];
-    setDraft((prev) => ({ ...prev, categories: next }));
+    setActiveCatList(next);
   };
 
   const renameCategory = (idx: number, val: string) => {
-    const next = [...draft.categories];
+    const next = [...activeCatList];
     next[idx] = val;
-    setDraft((prev) => ({ ...prev, categories: next }));
+    setActiveCatList(next);
   };
 
   const removeCategory = (idx: number) => {
-    setDraft((prev) => ({
-      ...prev,
-      categories: prev.categories.filter((_, i) => i !== idx),
-    }));
+    setActiveCatList(activeCatList.filter((_, i) => i !== idx));
   };
 
   return (
@@ -146,12 +175,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* AI Zip Pack Upload Section */}
           <section className="border border-white/15 bg-black p-4">
             <h3 className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.2em] text-white">
-              Import VHS Pack (.zip) — AI-Friendly Format
+              Import Archive Pack (.zip) — VHS & CD/DISC AI Format
             </h3>
             <p className="mb-3 text-[11px] leading-relaxed text-white/50">
               Upload a <code className="text-white/80">.zip</code> containing{' '}
-              <code className="text-white/80">manifest.json</code>, cover/cassette art, transparent
-              title logo decal, photo album stills, summary, IMDb score, and links.
+              <code className="text-white/80">manifest.json</code>, booklet/slipcase/disc art,
+              transparent title logo decal, album plates/stills, tracklists or episodes, and
+              YouTube/TikTok links for <code className="text-white/80">yt-dlp</code>.
             </p>
             <div className="flex flex-wrap gap-2">
               <button
@@ -161,30 +191,55 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="gallery-btn gallery-btn-active flex items-center gap-1.5"
               >
                 <FileArchive className="h-3.5 w-3.5" />
-                Upload VHS Pack (.zip)
+                Upload Pack (.zip)
               </button>
               <button
                 type="button"
-                onClick={() => void downloadTemplateZipPack()}
+                onClick={() => void downloadTemplateZipPack('vhs')}
                 className="gallery-btn flex items-center gap-1.5"
               >
                 <Download className="h-3.5 w-3.5" />
-                Download Template (.zip)
+                VHS Template (.zip)
               </button>
               <button
                 type="button"
-                onClick={() => void handleCopyPrompt()}
+                onClick={() => void downloadTemplateZipPack('cd')}
                 className="gallery-btn flex items-center gap-1.5"
               >
-                {copiedPrompt ? (
+                <Download className="h-3.5 w-3.5" />
+                CD Template (.zip)
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCopyPrompt('vhs')}
+                className="gallery-btn flex items-center gap-1.5"
+              >
+                {copiedPrompt === 'vhs' ? (
                   <>
                     <Check className="h-3.5 w-3.5 text-[#56ffa8]" />
-                    Copied Schema Prompt
+                    Copied VHS Schema
                   </>
                 ) : (
                   <>
                     <Copy className="h-3.5 w-3.5" />
-                    Copy AI Prompt / Schema
+                    Copy VHS AI Prompt
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCopyPrompt('cd')}
+                className="gallery-btn flex items-center gap-1.5"
+              >
+                {copiedPrompt === 'cd' ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-[#56ffa8]" />
+                    Copied CD Schema
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    Copy CD AI Prompt
                   </>
                 )}
               </button>
@@ -206,7 +261,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   />
                 ) : (
                   <span className="font-display text-lg tracking-wider text-white/85">
-                    {draft.brandTitle}
+                    {activeSection === 'cd'
+                      ? draft.cdBrandTitle || 'DISC™'
+                      : draft.brandTitle}
                   </span>
                 )}
               </div>
@@ -235,7 +292,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.16em] text-white/45">
-                  Brand Title
+                  VHS Brand Title
                 </label>
                 <input
                   className="gallery-input"
@@ -245,7 +302,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
               <div>
                 <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.16em] text-white/45">
-                  Right Header Subtitle
+                  VHS Right Subtitle
                 </label>
                 <input
                   className="gallery-input"
@@ -253,17 +310,61 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onChange={(e) => setDraft({ ...draft, headerRightText: e.target.value })}
                 />
               </div>
+              <div>
+                <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.16em] text-white/45">
+                  CD / DISC Brand Title
+                </label>
+                <input
+                  className="gallery-input"
+                  value={draft.cdBrandTitle ?? 'DISC™'}
+                  onChange={(e) => setDraft({ ...draft, cdBrandTitle: e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.16em] text-white/45">
+                  CD / DISC Right Subtitle
+                </label>
+                <input
+                  className="gallery-input"
+                  value={draft.cdHeaderRightText ?? '1991–2005'}
+                  onChange={(e) => setDraft({ ...draft, cdHeaderRightText: e.target.value })}
+                />
+              </div>
             </div>
           </section>
 
           {/* Filter Categories */}
           <section className="border-t border-white/12 pt-5">
-            <h3 className="mb-3 font-mono text-[10px] uppercase tracking-[0.2em] text-white/80">
-              Filter Categories (Reorder or Rename)
-            </h3>
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/80">
+                Filter Categories
+              </h3>
+              <div className="flex border border-white/18 bg-black p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setCatSection('vhs')}
+                  className={[
+                    'px-2.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.14em]',
+                    catSection === 'vhs' ? 'bg-white font-semibold text-black' : 'text-white/50',
+                  ].join(' ')}
+                >
+                  VHS
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCatSection('cd')}
+                  className={[
+                    'px-2.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.14em]',
+                    catSection === 'cd' ? 'bg-white font-semibold text-black' : 'text-white/50',
+                  ].join(' ')}
+                >
+                  DISC
+                </button>
+              </div>
+            </div>
             <div className="space-y-2">
-              {draft.categories.map((cat, idx) => (
-                <div key={idx} className="flex items-center gap-2">
+              {activeCatList.map((cat, idx) => (
+                <div key={`${catSection}-${idx}`} className="flex items-center gap-2">
                   <input
                     className="gallery-input flex-1 py-1.5"
                     value={cat}
@@ -281,7 +382,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <button
                     type="button"
                     onClick={() => moveCategory(idx, 1)}
-                    disabled={idx === draft.categories.length - 1}
+                    disabled={idx === activeCatList.length - 1}
                     className="gallery-btn p-1.5 disabled:opacity-25"
                     title="Move down"
                   >
@@ -308,7 +409,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       addCategory();
                     }
                   }}
-                  placeholder="Add category (e.g. Horror, Anime, Games)"
+                  placeholder={
+                    isEditingCdCats
+                      ? 'Add CD genre/decade (e.g. Ambient, Shoegaze, Jazz)'
+                      : 'Add VHS category (e.g. Horror, Anime, Sci-Fi)'
+                  }
                 />
                 <button
                   type="button"
@@ -350,7 +455,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
               <div>
                 <div className="mb-1 flex items-center justify-between text-xs text-white/85">
-                  <span>Cardboard edge wear intensity</span>
+                  <span>Surface & Booklet Wear Intensity</span>
                   <span className="font-mono text-[10px] text-white/50">
                     {Math.round(draft.wearLevel * 100)}%
                   </span>
@@ -370,10 +475,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </section>
 
-          {/* Local yt-dlp Trailer Cache */}
+          {/* Local yt-dlp Video Cache */}
           <section className="border-t border-white/12 pt-5">
             <h3 className="mb-3 font-mono text-[10px] uppercase tracking-[0.2em] text-white/80">
-              Trailer Cache (yt-dlp)
+              Trailers & Music Video Cache (yt-dlp)
             </h3>
             <div className="space-y-3">
               <div>
@@ -423,7 +528,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         : '',
                     ].join(' ')}
                   />
-                  <span>Sync / Cache Trailers</span>
+                  <span>Sync / Cache Videos</span>
                 </button>
 
                 <span className="flex items-center gap-1.5 font-mono text-[10px] text-white/55">
@@ -431,7 +536,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {trailerCacheState &&
                   (trailerCacheState.active.length > 0 ||
                     trailerCacheState.queued.length > 0)
-                    ? `Caching trailers: ${trailerCacheState.completed}/${trailerCacheState.total}`
+                    ? `Caching videos: ${trailerCacheState.completed}/${trailerCacheState.total}`
                     : `${cachedCount}/${totalWithRemoteTrailer} cached`}
                 </span>
               </div>
@@ -494,6 +599,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onSave({
                 ...draft,
                 categories: draft.categories.map((c) => c.trim()).filter(Boolean),
+                cdCategories: (draft.cdCategories || []).map((c) => c.trim()).filter(Boolean),
               });
             }}
             className="gallery-btn gallery-btn-active px-6 py-2"

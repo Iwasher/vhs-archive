@@ -151,3 +151,46 @@ export function resolveNextUnwatchedEpisode(
 
   return { seasonNumber: flat[0].seasonNumber, episodeNumber: flat[0].ep.episodeNumber };
 }
+
+export function formatTrackCode(trackNumber: number): string {
+  return `T${String(trackNumber).padStart(2, '0')}`;
+}
+
+export function isTrackWatched(
+  entry: Pick<VhsEntry, 'id' | 'watchedEpisodes'>,
+  track: Pick<import('../types/vhs').VhsTrack, 'trackNumber' | 'localPath'>
+): boolean {
+  const map = getMergedWatchedMap(entry);
+  const code = formatTrackCode(track.trackNumber);
+  const normPath = normalizeEpisodePath(track.localPath);
+  if (normPath && map[normPath] !== undefined) {
+    return Boolean(map[normPath]);
+  }
+  return Boolean(map[code]);
+}
+
+export function setTrackWatchedState(
+  entry: Pick<VhsEntry, 'id' | 'watchedEpisodes'>,
+  track: Pick<import('../types/vhs').VhsTrack, 'trackNumber' | 'localPath'>,
+  watched: boolean
+): Record<string, boolean> {
+  const store = readWatchedStore();
+  const nextSeriesMap: Record<string, boolean> = {
+    ...(entry.watchedEpisodes || {}),
+    ...(store[entry.id] || {}),
+  };
+  const code = formatTrackCode(track.trackNumber);
+  const normPath = normalizeEpisodePath(track.localPath);
+
+  if (watched) {
+    if (normPath) nextSeriesMap[normPath] = true;
+    nextSeriesMap[code] = true;
+  } else {
+    if (normPath) delete nextSeriesMap[normPath];
+    delete nextSeriesMap[code];
+  }
+
+  store[entry.id] = nextSeriesMap;
+  writeWatchedStore(store);
+  return nextSeriesMap;
+}

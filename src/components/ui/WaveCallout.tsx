@@ -14,9 +14,12 @@ interface WaveCalloutProps {
 export const WaveCallout: React.FC<WaveCalloutProps> = ({ anchorRef, entry, visible }) => {
   if (!entry || !visible) return null;
 
-  const styleLabel = CASE_STYLE_META[entry.caseStyle].shortLabel;
+  const isCd = entry.mediaType === 'cd';
+  const styleLabel = isCd ? 'JEWEL CASE' : CASE_STYLE_META[entry.caseStyle].shortLabel;
   const tagline = entry.calloutNote || entry.subtitle.split('/')[0].trim().toLowerCase();
-  const metaLine = `${styleLabel} · ${entry.year}${entry.runtime ? ` · ${entry.runtime}` : ''}`;
+  const trackInfo =
+    isCd && entry.tracks?.length ? ` · ${entry.tracks.length} TRACKS` : '';
+  const metaLine = `${styleLabel} · ${entry.year}${trackInfo}${entry.runtime ? ` · ${entry.runtime}` : ''}`;
 
   return (
     <div
